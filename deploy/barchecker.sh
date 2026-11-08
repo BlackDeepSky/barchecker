@@ -18,8 +18,8 @@ echo "[barchecker] python deps"
 sudo -H -u "$OWNER" "$TARGET/backend/.venv/bin/pip" install -q -r "$TARGET/backend/requirements.txt"
 
 echo "[barchecker] frontend"
-(cd "$FRONTEND" && sudo -H -u "$OWNER" npm ci --no-audit --no-fund)
-(cd "$FRONTEND" && sudo -H -u "$OWNER" npm run build)
+sudo -H -u "$OWNER" bash -c "cd '$FRONTEND' && npm ci --no-audit --no-fund"
+sudo -H -u "$OWNER" bash -c "cd '$FRONTEND' && npm run build"
 
 echo "[barchecker] restart"
 sudo systemctl restart barchecker
