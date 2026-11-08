@@ -7,6 +7,10 @@
 # и перезапускает только barchecker. Текущий бар и логистика не затрагиваются.
 set -euo pipefail
 
+# Пользовательский umask 007 делал бы выкачанные файлы недоступными для
+# blackdeepsky, который запускает этот скрипт. 022 — стандартный режим /var/www.
+umask 022
+
 TARGET=/var/www/barchecker-app
 FRONTEND="$TARGET/frontend"
 OWNER=barchecker
