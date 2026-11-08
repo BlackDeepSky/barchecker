@@ -1,0 +1,39 @@
+[Unit]
+Description=BarChecker (menu, print, QR)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=barchecker
+Group=barchecker
+WorkingDirectory=/var/www/barchecker-app/backend
+EnvironmentFile=/var/www/barchecker/app.env
+Environment=HOME=/var/lib/barchecker
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/var/www/barchecker-app/backend/.venv/bin/uvicorn src.main:app --host 127.0.0.1 --port 8100
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/barchecker-data
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service @network-io
+SystemCallArchitectures=native
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

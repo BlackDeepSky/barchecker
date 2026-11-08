@@ -1,0 +1,11 @@
+# Зависимости и сборка
+node_modules/
+dist/
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Секреты и локальные данные
+.env
+*.local
+credentials.txt

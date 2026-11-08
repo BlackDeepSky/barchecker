@@ -1,0 +1,838 @@
+"""BarChecker: настройки заведения, конструктор меню и публичное меню.
+
+Отдельный продукт для бара: категории, позиции, русский/английский, печать A5
+и QR на публичную страницу. Не зависит от мастер-файла Excel и от логистики.
+"""
+
+import io
+import os
+import uuid
+from datetime import date
+from pathlib import Path
+
+import qrcode
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+from PIL import Image
+from pydantic import BaseModel
+
+from ..auth import verify_bar_user
+from ..config import BC_DATA_DIR
+from ..db import get_db
+
+router = APIRouter(tags=["barchecker"])
+
+LANGS = ("ru", "en")
+MAX_LOGO_BYTES = 2 * 1024 * 1024
+
+
+class SettingsIn(BaseModel):
+    venue_name: str = ""
+    venue_short: str = ""
+    logo_url: str = ""
+    accent: str = "#c9a24a"
+    theme: str = "warm"
+    currency: str = "BYN"
+    default_lang: str = "ru"
+
+
+class CategoryIn(BaseModel):
+    name_ru: str = ""
+    name_en: str = ""
+    column_no: int = 1
+    visible_internal: bool = True
+    visible_public: bool = True
+    page_break: bool = False
+    major: bool = False
+
+
+class ItemIn(BaseModel):
+    category_id: int
+    name_ru: str = ""
+    name_en: str = ""
+    description_ru: str = ""
+    description_en: str = ""
+    output: str = ""
+    price: float | None = None
+    bottle_price: float | None = None
+    visible_internal: bool = True
+    visible_public: bool = True
+
+
+class ProductIn(BaseModel):
+    name: str = ""
+    category: str = ""
+    volume: float | None = None
+    unit: str = "л"
+    price: float | None = None
+    supplier: str = ""
+
+
+class RecipeLineIn(BaseModel):
+    product_id: int
+    qty: float
+
+
+class RecipeIn(BaseModel):
+    lines: list[RecipeLineIn] = []
+
+
+class DeliveryLineIn(BaseModel):
+    product_id: int
+    qty: float
+    price_net: float
+
+
+class DeliveryIn(BaseModel):
+    supplier: str = ""
+    doc_no: str = ""
+    doc_date: str
+    vat_pct: float = 20
+    note: str = ""
+    lines: list[DeliveryLineIn] = []
+
+
+def _clean(value, limit=200) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _settings(conn) -> dict:
+    row = conn.execute("SELECT * FROM bc_settings WHERE id = 1").fetchone()
+    if row is None:
+        return {
+            "venue_name": "BarChecker", "venue_short": "BarChecker",
+            "logo_url": "", "accent": "#c9a24a", "theme": "warm",
+            "currency": "BYN", "default_lang": "ru",
+        }
+    data = dict(row)
+    data["default_lang"] = data.get("default_lang") if data.get("default_lang") in LANGS else "ru"
+    return data
+
+
+def _localized(row: dict, lang: str, field: str) -> str:
+    if lang == "en":
+        return str(row.get(f"{field}_en") or row.get(f"{field}_ru") or "")
+    return str(row.get(f"{field}_ru") or "")
+
+
+def _category(conn, category_id: int):
+    row = conn.execute(
+        "SELECT * FROM bc_categories WHERE id = %s", (category_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Категория не найдена")
+    return row
+
+
+def _item(conn, item_id: int):
+    row = conn.execute("SELECT * FROM bc_items WHERE id = %s", (item_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Позиция не найдена")
+    return row
+
+
+def _product(conn, product_id: int):
+    row = conn.execute("SELECT * FROM bc_products WHERE id = %s", (product_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Продукт не найден")
+    return row
+
+
+def _line_cost(product: dict, qty: float) -> float:
+    """Себестоимость строки состава: мл/г переводятся в долю упаковки."""
+    price = product.get("price")
+    volume = product.get("volume")
+    if price is None:
+        return 0.0
+    price = float(price)
+    if product.get("unit") == "шт":
+        return qty * price
+    if not volume:
+        return 0.0
+    return qty / (float(volume) * 1000) * price
+
+
+def _recipe(conn, item_id: int) -> list:
+    rows = conn.execute(
+        "SELECT r.*, p.name, p.unit, p.volume, p.price, p.supplier "
+        "FROM bc_recipe_lines r JOIN bc_products p ON p.id = r.product_id "
+        "WHERE r.item_id = %s ORDER BY r.sort, r.id", (item_id,)).fetchall()
+    out = []
+    for row in rows:
+        cost = _line_cost(dict(row), float(row["qty"] or 0))
+        out.append({
+            "product_id": row["product_id"],
+            "name": row["name"],
+            "qty": float(row["qty"] or 0),
+            "unit": row["unit"],
+            "volume": row["volume"],
+            "price": float(row["price"]) if row["price"] is not None else None,
+            "supplier": row["supplier"],
+            "cost": round(cost, 3),
+        })
+    return out
+
+
+def _product_dict(row) -> dict:
+    data = dict(row)
+    data["price"] = float(data["price"]) if data["price"] is not None else None
+    return data
+
+
+# ------------------------------------------------------------------ приходы
+
+
+def _parse_doc_date(value: str) -> date:
+    try:
+        return date.fromisoformat(str(value or "").strip())
+    except ValueError:
+        raise HTTPException(400, detail="Дата документа должна быть в формате ГГГГ-ММ-ДД")
+
+
+def _gross_price(net: float, vat_pct: float) -> float:
+    """Цена с НДС из цены без НДС; НДС в счёте всегда указан отдельной колонкой."""
+    return round(float(net) * (1 + max(0.0, float(vat_pct)) / 100), 2)
+
+
+def _base_qty(qty: float, unit: str, volume: float | None) -> float:
+    """Количество в базовых единицах: мл/г для веса и объёма, штуки для штук."""
+    if unit == "шт":
+        return round(float(qty), 3)
+    return round(float(qty) * float(volume or 0) * 1000, 3)
+
+
+def _delivery_dict(row) -> dict:
+    data = dict(row)
+    data["doc_date"] = data["doc_date"].isoformat() if data.get("doc_date") else ""
+    data["vat_pct"] = float(data["vat_pct"] or 0)
+    data["total_net"] = float(data["total_net"] or 0)
+    data["total_gross"] = float(data["total_gross"] or 0)
+    data["positions"] = int(data.get("positions") or 0)
+    data["created_at"] = (data["created_at"].isoformat()
+                          if data.get("created_at") else "")
+    return data
+
+
+def _delivery_lines(conn, delivery_id: int) -> list:
+    rows = conn.execute(
+        "SELECT * FROM bc_delivery_lines WHERE delivery_id=%s ORDER BY sort, id",
+        (delivery_id,)).fetchall()
+    lines = []
+    for row in rows:
+        line = dict(row)
+        line["qty"] = float(line["qty"] or 0)
+        line["price_net"] = float(line["price_net"] or 0)
+        line["price_gross"] = float(line["price_gross"] or 0)
+        line["total_net"] = float(line["total_net"] or 0)
+        line["total_gross"] = float(line["total_gross"] or 0)
+        lines.append(line)
+    return lines
+
+
+def _delivery_detail(conn, delivery_id: int) -> dict:
+    row = conn.execute(
+        "SELECT d.*, (SELECT COUNT(*) FROM bc_delivery_lines l "
+        "WHERE l.delivery_id = d.id) AS positions "
+        "FROM bc_deliveries d WHERE d.id=%s", (delivery_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Приход не найден")
+    data = _delivery_dict(row)
+    data["lines"] = _delivery_lines(conn, delivery_id)
+    return data
+
+
+def _next_sort(conn, table: str, where: str = "", params=()) -> int:
+    row = conn.execute(
+        f"SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM {table} {where}", params
+    ).fetchone()
+    return int(row["n"])
+
+
+# ------------------------------------------------------------------ публичное
+
+
+@router.get("/public/settings")
+def public_settings():
+    with get_db() as conn:
+        s = _settings(conn)
+    return {
+        "venue_name": s["venue_name"],
+        "venue_short": s["venue_short"] or s["venue_name"],
+        "logo_url": s["logo_url"],
+        "accent": s["accent"],
+        "theme": s["theme"],
+        "currency": s["currency"],
+        "default_lang": s["default_lang"],
+    }
+
+
+@router.get("/public/menu")
+def public_menu(lang: str = Query("ru", pattern="^(ru|en)$")):
+    """Меню для гостей: без себестоимости, склада и служебных полей."""
+    with get_db() as conn:
+        s = _settings(conn)
+        cats = conn.execute(
+            "SELECT * FROM bc_categories WHERE visible_public = TRUE "
+            "ORDER BY sort, id").fetchall()
+        items = conn.execute(
+            "SELECT * FROM bc_items WHERE visible_public = TRUE "
+            "ORDER BY category_id, sort, id").fetchall()
+    by_cat = {}
+    for row in items:
+        by_cat.setdefault(row["category_id"], []).append(row)
+    out = []
+    for cat in cats:
+        rows = by_cat.get(cat["id"]) or []
+        if not rows:
+            continue
+        out.append({
+            "id": cat["id"],
+            "name": _localized(dict(cat), lang, "name"),
+            "column_no": cat["column_no"],
+            "page_break": cat["page_break"],
+            "major": cat["major"],
+            "items": [{
+                "id": it["id"],
+                "name": _localized(dict(it), lang, "name"),
+                "description": _localized(dict(it), lang, "description"),
+                "output": it["output"],
+                "price": float(it["price"]) if it["price"] is not None else None,
+                "bottle_price": (float(it["bottle_price"])
+                                 if it["bottle_price"] is not None else None),
+            } for it in rows],
+        })
+    return {
+        "venue": {
+            "name": s["venue_name"],
+            "short": s["venue_short"] or s["venue_name"],
+            "logo_url": s["logo_url"],
+            "accent": s["accent"],
+            "theme": s["theme"],
+            "currency": s["currency"],
+        },
+        "lang": lang,
+        "categories": out,
+    }
+
+
+@router.get("/public/qr")
+def public_qr(request: Request, lang: str = Query("ru", pattern="^(ru|en)$")):
+    """QR на публичное меню этого экземпляра (PNG, кешируется браузером)."""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("host") or request.url.netloc
+    url = f"{proto}://{host}/#/menu?lang={lang}"
+    qr = qrcode.QRCode(version=None, box_size=10, border=2,
+                       error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(
+        content=buf.getvalue(), media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/public/logo/{name}")
+def public_logo(name: str):
+    safe = os.path.basename(name)
+    path = Path(BC_DATA_DIR) / "brand" / safe
+    if not path.exists():
+        raise HTTPException(404, detail="Логотип не найден")
+    return FileResponse(path)
+
+
+# ------------------------------------------------------------------ админка
+
+
+@router.get("/admin/settings")
+def admin_settings(_=Depends(verify_bar_user)):
+    with get_db() as conn:
+        return _settings(conn)
+
+
+@router.put("/admin/settings")
+def update_settings(data: SettingsIn, _=Depends(verify_bar_user)):
+    name = _clean(data.venue_name, 120)
+    if not name:
+        raise HTTPException(400, detail="Укажите название заведения")
+    accent = _clean(data.accent, 20) or "#c9a24a"
+    if not accent.startswith("#") or len(accent) not in (4, 7):
+        raise HTTPException(400, detail="Цвет должен быть в формате #RRGGBB")
+    default_lang = data.default_lang if data.default_lang in LANGS else "ru"
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE bc_settings SET venue_name=%s, venue_short=%s, logo_url=%s, "
+            "accent=%s, theme=%s, currency=%s, default_lang=%s, updated_at=NOW() "
+            "WHERE id=1",
+            (name, _clean(data.venue_short, 40) or name, _clean(data.logo_url, 500),
+             accent, _clean(data.theme, 20) or "warm",
+             _clean(data.currency, 8) or "BYN", default_lang))
+        conn.commit()
+    return {"ok": True}
+
+
+@router.post("/admin/logo")
+def upload_logo(file: UploadFile = File(...), _=Depends(verify_bar_user)):
+    data = file.file.read()
+    if not data:
+        raise HTTPException(400, detail="Пустой файл")
+    if len(data) > MAX_LOGO_BYTES:
+        raise HTTPException(413, detail="Логотип больше 2 МБ")
+    try:
+        probe = Image.open(io.BytesIO(data))
+        fmt = (probe.format or "").upper()
+        probe.verify()
+    except Exception:
+        raise HTTPException(400, detail="Не удалось прочитать изображение")
+    ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}.get(fmt)
+    if not ext:
+        raise HTTPException(400, detail="Нужен PNG, JPEG или WebP")
+    image = Image.open(io.BytesIO(data))
+    width, height = image.size
+    if width < 32 or height < 32:
+        raise HTTPException(400, detail="Логотип слишком маленький: минимум 32 × 32 px")
+    if width > 2048 or height > 2048:
+        raise HTTPException(
+            413, detail="Логотип больше 2048 × 2048 px — уменьшите изображение")
+    folder = Path(BC_DATA_DIR) / "brand"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"logo-{uuid.uuid4().hex}{ext}"
+    (folder / name).write_bytes(data)
+    url = f"/api/bc/public/logo/{name}"
+    with get_db() as conn:
+        conn.execute("UPDATE bc_settings SET logo_url=%s, updated_at=NOW() WHERE id=1",
+                     (url,))
+        conn.commit()
+    return {"ok": True, "logo_url": url, "width": width, "height": height}
+
+
+@router.get("/admin/menu")
+def admin_menu(_=Depends(verify_bar_user)):
+    with get_db() as conn:
+        cats = conn.execute(
+            "SELECT * FROM bc_categories ORDER BY sort, id").fetchall()
+        items = conn.execute(
+            "SELECT * FROM bc_items ORDER BY category_id, sort, id").fetchall()
+        products = conn.execute(
+            "SELECT * FROM bc_products ORDER BY category, name, volume").fetchall()
+        settings = _settings(conn)
+        recipes = {row["id"]: _recipe(conn, row["id"]) for row in items}
+    by_cat = {}
+    for row in items:
+        by_cat.setdefault(row["category_id"], []).append(dict(row))
+    out = []
+    for cat in cats:
+        data = dict(cat)
+        data["items"] = []
+        for raw in by_cat.get(cat["id"], []):
+            it = dict(raw)
+            it["price"] = float(it["price"]) if it["price"] is not None else None
+            it["bottle_price"] = (float(it["bottle_price"])
+                                  if it["bottle_price"] is not None else None)
+            recipe = recipes.get(it["id"]) or []
+            cost = round(sum(line["cost"] for line in recipe), 3)
+            it["recipe"] = recipe
+            it["cost"] = cost if recipe else None
+            it["margin"] = (round(it["price"] - cost, 2)
+                            if it["price"] is not None and recipe else None)
+            it["markup_pct"] = (round((it["price"] - cost) / cost * 100, 1)
+                                if it["price"] is not None and cost > 0 else None)
+            data["items"].append(it)
+        out.append(data)
+    return {
+        "settings": settings,
+        "categories": out,
+        "products": [_product_dict(p) for p in products],
+    }
+
+
+def _category_out(row) -> dict:
+    return dict(row)
+
+
+@router.post("/admin/categories")
+def create_category(data: CategoryIn, _=Depends(verify_bar_user)):
+    name = _clean(data.name_ru, 80)
+    if not name:
+        raise HTTPException(400, detail="Укажите название категории")
+    with get_db() as conn:
+        sort = _next_sort(conn, "bc_categories")
+        row = conn.execute(
+            "INSERT INTO bc_categories (name_ru, name_en, sort, column_no, "
+            "visible_internal, visible_public, page_break, major) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            (name, _clean(data.name_en, 80), sort, max(1, min(3, data.column_no)),
+             data.visible_internal, data.visible_public, data.page_break,
+             data.major)).fetchone()
+        conn.commit()
+    return _category_out(row)
+
+
+@router.put("/admin/categories/{category_id}")
+def update_category(category_id: int, data: CategoryIn, _=Depends(verify_bar_user)):
+    name = _clean(data.name_ru, 80)
+    if not name:
+        raise HTTPException(400, detail="Укажите название категории")
+    with get_db() as conn:
+        _category(conn, category_id)
+        row = conn.execute(
+            "UPDATE bc_categories SET name_ru=%s, name_en=%s, column_no=%s, "
+            "visible_internal=%s, visible_public=%s, page_break=%s, major=%s "
+            "WHERE id=%s RETURNING *",
+            (name, _clean(data.name_en, 80), max(1, min(3, data.column_no)),
+             data.visible_internal, data.visible_public, data.page_break,
+             data.major, category_id)).fetchone()
+        conn.commit()
+    return _category_out(row)
+
+
+@router.delete("/admin/categories/{category_id}")
+def delete_category(category_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _category(conn, category_id)
+        conn.execute("DELETE FROM bc_categories WHERE id=%s", (category_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+@router.post("/admin/categories/{category_id}/move")
+def move_category(category_id: int, direction: str = Query("up", pattern="^(up|down)$"),
+                  _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = _category(conn, category_id)
+        op = "<" if direction == "up" else ">"
+        order = "DESC" if direction == "up" else "ASC"
+        other = conn.execute(
+            f"SELECT * FROM bc_categories WHERE sort {op} %s ORDER BY sort {order} LIMIT 1",
+            (row["sort"],)).fetchone()
+        if other:
+            conn.execute("UPDATE bc_categories SET sort=%s WHERE id=%s",
+                         (other["sort"], row["id"]))
+            conn.execute("UPDATE bc_categories SET sort=%s WHERE id=%s",
+                         (row["sort"], other["id"]))
+            conn.commit()
+    return {"ok": True}
+
+
+@router.post("/admin/items")
+def create_item(data: ItemIn, _=Depends(verify_bar_user)):
+    name = _clean(data.name_ru, 120)
+    if not name:
+        raise HTTPException(400, detail="Укажите название позиции")
+    with get_db() as conn:
+        _category(conn, data.category_id)
+        sort = _next_sort(conn, "bc_items", "WHERE category_id=%s", (data.category_id,))
+        row = conn.execute(
+            "INSERT INTO bc_items (category_id, name_ru, name_en, description_ru, "
+            "description_en, output, price, bottle_price, sort, visible_internal, "
+            "visible_public) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            (data.category_id, name, _clean(data.name_en, 120),
+             _clean(data.description_ru, 500), _clean(data.description_en, 500),
+             _clean(data.output, 60), data.price, data.bottle_price, sort,
+             data.visible_internal, data.visible_public)).fetchone()
+        conn.commit()
+    return dict(row)
+
+
+@router.put("/admin/items/{item_id}")
+def update_item(item_id: int, data: ItemIn, _=Depends(verify_bar_user)):
+    name = _clean(data.name_ru, 120)
+    if not name:
+        raise HTTPException(400, detail="Укажите название позиции")
+    with get_db() as conn:
+        _item(conn, item_id)
+        _category(conn, data.category_id)
+        row = conn.execute(
+            "UPDATE bc_items SET category_id=%s, name_ru=%s, name_en=%s, "
+            "description_ru=%s, description_en=%s, output=%s, price=%s, "
+            "bottle_price=%s, visible_internal=%s, visible_public=%s "
+            "WHERE id=%s RETURNING *",
+            (data.category_id, name, _clean(data.name_en, 120),
+             _clean(data.description_ru, 500), _clean(data.description_en, 500),
+             _clean(data.output, 60), data.price, data.bottle_price,
+             data.visible_internal, data.visible_public, item_id)).fetchone()
+        conn.commit()
+    return dict(row)
+
+
+@router.delete("/admin/items/{item_id}")
+def delete_item(item_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _item(conn, item_id)
+        conn.execute("DELETE FROM bc_items WHERE id=%s", (item_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+@router.post("/admin/items/{item_id}/move")
+def move_item(item_id: int, direction: str = Query("up", pattern="^(up|down)$"),
+              _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = _item(conn, item_id)
+        op = "<" if direction == "up" else ">"
+        order = "DESC" if direction == "up" else "ASC"
+        other = conn.execute(
+            f"SELECT * FROM bc_items WHERE category_id=%s AND sort {op} %s "
+            f"ORDER BY sort {order} LIMIT 1",
+            (row["category_id"], row["sort"])).fetchone()
+        if other:
+            conn.execute("UPDATE bc_items SET sort=%s WHERE id=%s",
+                         (other["sort"], row["id"]))
+            conn.execute("UPDATE bc_items SET sort=%s WHERE id=%s",
+                         (row["sort"], other["id"]))
+            conn.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ продукты
+
+
+def _product_fields(data: ProductIn):
+    name = _clean(data.name, 160)
+    if not name:
+        raise HTTPException(400, detail="Укажите название продукта")
+    unit = data.unit if data.unit in ("л", "кг", "шт") else "л"
+    volume = data.volume
+    if volume is not None and volume <= 0:
+        raise HTTPException(400, detail="Объём должен быть больше нуля")
+    if data.price is not None and data.price < 0:
+        raise HTTPException(400, detail="Цена не может быть отрицательной")
+    return (name, _clean(data.category, 80), volume, unit, data.price,
+            _clean(data.supplier, 120))
+
+
+@router.get("/admin/products")
+def list_products(_=Depends(verify_bar_user)):
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bc_products ORDER BY category, name, volume").fetchall()
+    return {"products": [_product_dict(r) for r in rows]}
+
+
+@router.post("/admin/products")
+def create_product(data: ProductIn, _=Depends(verify_bar_user)):
+    fields = _product_fields(data)
+    with get_db() as conn:
+        row = conn.execute(
+            "INSERT INTO bc_products (name, category, volume, unit, price, supplier) "
+            "VALUES (%s,%s,%s,%s,%s,%s) RETURNING *", fields).fetchone()
+        conn.commit()
+    return _product_dict(row)
+
+
+@router.put("/admin/products/{product_id}")
+def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user)):
+    fields = _product_fields(data)
+    with get_db() as conn:
+        _product(conn, product_id)
+        row = conn.execute(
+            "UPDATE bc_products SET name=%s, category=%s, volume=%s, unit=%s, "
+            "price=%s, supplier=%s WHERE id=%s RETURNING *",
+            (*fields, product_id)).fetchone()
+        conn.commit()
+    return _product_dict(row)
+
+
+@router.delete("/admin/products/{product_id}")
+def delete_product(product_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _product(conn, product_id)
+        used = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_recipe_lines WHERE product_id=%s",
+            (product_id,)).fetchone()["n"]
+        if used:
+            raise HTTPException(
+                409, detail=f"Продукт используется в {used} составе(ах) — сначала уберите его оттуда")
+        received = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_delivery_lines WHERE product_id=%s",
+            (product_id,)).fetchone()["n"]
+        if received:
+            raise HTTPException(
+                409, detail=f"Продукт есть в {received} приходе(ах) — сначала удалите приход")
+        conn.execute("DELETE FROM bc_products WHERE id=%s", (product_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# -------------------------------------------------------------------- приходы
+
+
+@router.get("/admin/suppliers")
+def list_suppliers(_=Depends(verify_bar_user)):
+    """Поставщики из уже проведённых приходов и карточек продуктов — для подсказки."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT supplier FROM ("
+            "  SELECT supplier FROM bc_deliveries WHERE supplier <> ''"
+            "  UNION SELECT supplier FROM bc_products WHERE supplier <> ''"
+            ") AS s ORDER BY supplier").fetchall()
+    return {"suppliers": [row["supplier"] for row in rows]}
+
+
+@router.get("/admin/deliveries")
+def list_deliveries(limit: int = Query(100, ge=1, le=500),
+                    _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT d.*, (SELECT COUNT(*) FROM bc_delivery_lines l "
+            "WHERE l.delivery_id = d.id) AS positions "
+            "FROM bc_deliveries d "
+            "ORDER BY d.doc_date DESC, d.id DESC LIMIT %s", (limit,)).fetchall()
+    return {"deliveries": [_delivery_dict(row) for row in rows]}
+
+
+@router.get("/admin/deliveries/{delivery_id}")
+def get_delivery(delivery_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        return _delivery_detail(conn, delivery_id)
+
+
+@router.post("/admin/deliveries")
+def create_delivery(data: DeliveryIn, _=Depends(verify_bar_user)):
+    supplier = _clean(data.supplier, 120)
+    if not supplier:
+        raise HTTPException(400, detail="Укажите поставщика")
+    doc_date = _parse_doc_date(data.doc_date)
+    vat_pct = round(max(0.0, min(60.0, float(data.vat_pct or 0))), 2)
+    if not data.lines:
+        raise HTTPException(400, detail="Добавьте хотя бы одну строку прихода")
+    with get_db() as conn:
+        doc_no = _clean(data.doc_no, 60)
+        if doc_no:
+            duplicate = conn.execute(
+                "SELECT id FROM bc_deliveries "
+                "WHERE supplier=%s AND doc_no=%s AND doc_date=%s",
+                (supplier, doc_no, doc_date)).fetchone()
+            if duplicate is not None:
+                raise HTTPException(
+                    409,
+                    detail="Такой приход уже есть: совпали поставщик, номер и дата")
+        currency = str(_settings(conn).get("currency") or "BYN")
+        prepared = []
+        for index, line in enumerate(data.lines, start=1):
+            qty = round(float(line.qty or 0), 3)
+            price_net = round(float(line.price_net or 0), 2)
+            if qty <= 0:
+                raise HTTPException(
+                    400, detail=f"Строка {index}: количество должно быть больше нуля")
+            if price_net < 0:
+                raise HTTPException(
+                    400, detail=f"Строка {index}: цена не может быть отрицательной")
+            product = _product(conn, line.product_id)
+            unit = product["unit"]
+            volume = product["volume"]
+            if unit != "шт" and not volume:
+                raise HTTPException(
+                    400,
+                    detail=f"У продукта «{product['name']}» не задан объём упаковки")
+            price_gross = _gross_price(price_net, vat_pct)
+            prepared.append({
+                "product_id": product["id"],
+                "name": product["name"],
+                "unit": unit,
+                "volume": volume,
+                "qty": qty,
+                "price_net": price_net,
+                "price_gross": price_gross,
+                "total_net": round(qty * price_net, 2),
+                "total_gross": round(qty * price_gross, 2),
+            })
+        total_net = round(sum(item["total_net"] for item in prepared), 2)
+        total_gross = round(sum(item["total_gross"] for item in prepared), 2)
+        row = conn.execute(
+            "INSERT INTO bc_deliveries (supplier, doc_no, doc_date, vat_pct, "
+            "currency, note, total_net, total_gross) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            (supplier, doc_no, doc_date, vat_pct, currency,
+             _clean(data.note, 300), total_net, total_gross)).fetchone()
+        delivery_id = int(row["id"])
+        for sort, item in enumerate(prepared):
+            conn.execute(
+                "INSERT INTO bc_delivery_lines (delivery_id, product_id, name, unit, "
+                "volume, qty, price_net, price_gross, total_net, total_gross, sort) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (delivery_id, item["product_id"], item["name"], item["unit"],
+                 item["volume"], item["qty"], item["price_net"], item["price_gross"],
+                 item["total_net"], item["total_gross"], sort))
+            conn.execute(
+                "INSERT INTO bc_stock_moves (product_id, qty_base, kind, delivery_id, note) "
+                "VALUES (%s,%s,'delivery',%s,%s)",
+                (item["product_id"],
+                 _base_qty(item["qty"], item["unit"], item["volume"]),
+                 delivery_id, f"Приход {doc_no}".strip()))
+            # Цена продукта — из прихода, а не из ручной карточки: иначе
+            # себестоимость меню живёт своей жизнью и расходится с закупкой.
+            conn.execute(
+                "UPDATE bc_products SET price=%s, supplier=%s WHERE id=%s",
+                (item["price_net"], supplier, item["product_id"]))
+        data_out = _delivery_detail(conn, delivery_id)
+        conn.commit()
+    return data_out
+
+
+@router.delete("/admin/deliveries/{delivery_id}")
+def delete_delivery(delivery_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id FROM bc_deliveries WHERE id=%s", (delivery_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, detail="Приход не найден")
+        product_ids = [item["product_id"] for item in conn.execute(
+            "SELECT DISTINCT product_id FROM bc_delivery_lines WHERE delivery_id=%s",
+            (delivery_id,)).fetchall()]
+        # Строки и складские движения удаляются каскадом — остаток откатывается сам.
+        conn.execute("DELETE FROM bc_deliveries WHERE id=%s", (delivery_id,))
+        for product_id in product_ids:
+            last = conn.execute(
+                "SELECT l.price_net FROM bc_delivery_lines l "
+                "JOIN bc_deliveries d ON d.id = l.delivery_id "
+                "WHERE l.product_id=%s "
+                "ORDER BY d.doc_date DESC, d.id DESC, l.id DESC LIMIT 1",
+                (product_id,)).fetchone()
+            if last is not None:
+                conn.execute(
+                    "UPDATE bc_products SET price=%s WHERE id=%s",
+                    (last["price_net"], product_id))
+            else:
+                # Других приходов нет — цена из удалённого документа больше не
+                # действует. Пустая честнее старой: себестоимость не врёт.
+                conn.execute(
+                    "UPDATE bc_products SET price=NULL WHERE id=%s", (product_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# -------------------------------------------------------------------- состав
+
+
+@router.get("/admin/items/{item_id}/recipe")
+def get_recipe(item_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _item(conn, item_id)
+        recipe = _recipe(conn, item_id)
+    return {"lines": recipe, "cost": round(sum(r["cost"] for r in recipe), 3)}
+
+
+@router.put("/admin/items/{item_id}/recipe")
+def save_recipe(item_id: int, data: RecipeIn, _=Depends(verify_bar_user)):
+    merged = {}
+    for line in data.lines:
+        if line.qty is None or line.qty <= 0:
+            continue
+        merged[line.product_id] = merged.get(line.product_id, 0.0) + float(line.qty)
+    with get_db() as conn:
+        _item(conn, item_id)
+        products = {p["id"]: dict(p) for p in conn.execute(
+            "SELECT * FROM bc_products").fetchall()}
+        for product_id in merged:
+            if product_id not in products:
+                raise HTTPException(404, detail=f"Продукт {product_id} не найден")
+        conn.execute("DELETE FROM bc_recipe_lines WHERE item_id=%s", (item_id,))
+        for sort, (product_id, qty) in enumerate(merged.items()):
+            conn.execute(
+                "INSERT INTO bc_recipe_lines (item_id, product_id, qty, sort) "
+                "VALUES (%s,%s,%s,%s)", (item_id, product_id, qty, sort))
+        conn.commit()
+        recipe = _recipe(conn, item_id)
+    cost = round(sum(r["cost"] for r in recipe), 3)
+    return {"ok": True, "lines": recipe, "cost": cost}

@@ -1,0 +1,52 @@
+"""Приходы BarChecker: арифметика НДС и перевод упаковок в базовые единицы.
+
+Проверяем именно то, где ошибка дороже всего: цена с НДС попадает в счёт,
+а количество — в остаток. Если перепутать литры и миллилитры, склад
+разойдётся в тысячу раз, и это заметят только на переучёте.
+"""
+
+import os
+import sys
+import unittest
+from datetime import date
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+
+from fastapi import HTTPException  # noqa: E402
+
+from src.routes.barchecker import (  # noqa: E402
+    _base_qty, _gross_price, _parse_doc_date,
+)
+
+
+class DeliveryMathTest(unittest.TestCase):
+    def test_gross_price_adds_vat(self):
+        self.assertEqual(_gross_price(10, 20), 12.0)
+        self.assertEqual(_gross_price(50, 0), 50.0)
+        self.assertEqual(_gross_price(9.99, 20), 11.99)
+
+    def test_negative_vat_is_ignored(self):
+        self.assertEqual(_gross_price(10, -5), 10.0)
+
+    def test_liters_become_milliliters(self):
+        # 2 бутылки по 0,7 л — это 1400 мл на складе.
+        self.assertEqual(_base_qty(2, "л", 0.7), 1400.0)
+
+    def test_kilograms_become_grams(self):
+        self.assertEqual(_base_qty(1.5, "кг", 1), 1500.0)
+
+    def test_pieces_stay_pieces(self):
+        self.assertEqual(_base_qty(5, "шт", None), 5.0)
+
+    def test_doc_date_parsed(self):
+        self.assertEqual(_parse_doc_date("2026-11-08"), date(2026, 11, 8))
+
+    def test_bad_doc_date_rejected(self):
+        with self.assertRaises(HTTPException) as ctx:
+            _parse_doc_date("08.11.2026")
+        self.assertEqual(ctx.exception.status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

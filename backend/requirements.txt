@@ -1,0 +1,8 @@
+# Закреплённые версии (Python 3.12). Только зависимости BarChecker:
+# логистике нужны openpyxl/pymupdf/reportlab, здесь они не нужны.
+fastapi==0.141.1
+pillow==12.3.0
+psycopg2-binary==2.9.13
+python-multipart==0.0.32
+qrcode==8.2
+uvicorn[standard]==0.53.0

@@ -1,0 +1,245 @@
+import { getToken, setSession } from '../auth'
+
+export interface BcSettings {
+  venue_name: string
+  venue_short: string
+  logo_url: string
+  accent: string
+  theme: string
+  currency: string
+  default_lang: 'ru' | 'en'
+}
+
+export interface BcProduct {
+  id: number
+  name: string
+  category: string
+  volume: number | null
+  unit: 'л' | 'кг' | 'шт'
+  price: number | null
+  supplier: string
+}
+
+export interface BcRecipeLine {
+  product_id: number
+  name: string
+  qty: number
+  unit: 'л' | 'кг' | 'шт'
+  volume: number | null
+  price: number | null
+  supplier: string
+  cost: number
+}
+
+export interface BcItem {
+  id: number
+  category_id: number
+  name_ru: string
+  name_en: string
+  description_ru: string
+  description_en: string
+  output: string
+  price: number | null
+  bottle_price: number | null
+  sort: number
+  visible_internal: boolean
+  visible_public: boolean
+  recipe?: BcRecipeLine[]
+  cost?: number | null
+  margin?: number | null
+  markup_pct?: number | null
+}
+
+export interface BcCategory {
+  id: number
+  name_ru: string
+  name_en: string
+  sort: number
+  column_no: number
+  visible_internal: boolean
+  visible_public: boolean
+  page_break: boolean
+  major: boolean
+  items: BcItem[]
+}
+
+export interface BcAdminMenu {
+  settings: BcSettings
+  categories: BcCategory[]
+  products: BcProduct[]
+}
+
+export interface BcPublicItem {
+  id: number
+  name: string
+  description: string
+  output: string
+  price: number | null
+  bottle_price: number | null
+}
+
+export interface BcPublicCategory {
+  id: number
+  name: string
+  column_no: number
+  page_break: boolean
+  major: boolean
+  items: BcPublicItem[]
+}
+
+export interface BcPublicMenu {
+  venue: {
+    name: string
+    short: string
+    logo_url: string
+    accent: string
+    theme: string
+    currency: string
+  }
+  lang: 'ru' | 'en'
+  categories: BcPublicCategory[]
+}
+
+export interface BcDeliveryLine {
+  id: number
+  product_id: number
+  name: string
+  unit: 'л' | 'кг' | 'шт'
+  volume: number | null
+  qty: number
+  price_net: number
+  price_gross: number
+  total_net: number
+  total_gross: number
+}
+
+export interface BcDelivery {
+  id: number
+  supplier: string
+  doc_no: string
+  doc_date: string
+  vat_pct: number
+  currency: string
+  note: string
+  total_net: number
+  total_gross: number
+  positions: number
+  created_at: string
+  lines?: BcDeliveryLine[]
+}
+
+export interface BcDeliveryIn {
+  supplier: string
+  doc_no: string
+  doc_date: string
+  vat_pct: number
+  note: string
+  lines: { product_id: number; qty: number; price_net: number }[]
+}
+
+function token(): string {
+  return getToken()
+}
+
+async function req<T>(path: string, options: RequestInit = {}, auth = false): Promise<T> {
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> || {}),
+  }
+  if (options.body && !(options.body instanceof FormData)) {
+    headers['content-type'] = 'application/json'
+  }
+  if (auth) {
+    const t = token()
+    if (t) {
+      headers['x-pwa-token'] = t
+      headers['x-bar-token'] = t
+    }
+  }
+  const res = await fetch(path, { ...options, headers })
+  if (!res.ok) {
+    let detail = ''
+    try {
+      const data = await res.json()
+      detail = data.detail || ''
+    } catch { /* ignore */ }
+    throw new Error(detail ? `${detail} (${res.status})` : `Ошибка ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+export const bcApi = {
+  publicSettings: () => req<BcSettings>('/api/bc/public/settings'),
+  publicMenu: (lang: string) =>
+    req<BcPublicMenu>(`/api/bc/public/menu?lang=${lang}`),
+  login: async (login: string, password: string) => {
+    const res = await req<{ token: string; role: string }>('/api/auth/login', {
+      method: 'POST', body: JSON.stringify({ login, password }),
+    })
+    setSession(res.token, res.role)
+    return res
+  },
+  hasToken: () => !!token(),
+  adminMenu: () => req<BcAdminMenu>('/api/bc/admin/menu', {}, true),
+  saveSettings: (data: BcSettings) =>
+    req<{ ok: boolean }>('/api/bc/admin/settings', {
+      method: 'PUT', body: JSON.stringify(data),
+    }, true),
+  uploadLogo: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return req<{ ok: boolean; logo_url: string }>('/api/bc/admin/logo', {
+      method: 'POST', body: form,
+    }, true)
+  },
+  createCategory: (data: Partial<BcCategory>) =>
+    req<BcCategory>('/api/bc/admin/categories', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  updateCategory: (id: number, data: Partial<BcCategory>) =>
+    req<BcCategory>(`/api/bc/admin/categories/${id}`, {
+      method: 'PUT', body: JSON.stringify(data),
+    }, true),
+  deleteCategory: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/categories/${id}`, { method: 'DELETE' }, true),
+  moveCategory: (id: number, direction: 'up' | 'down') =>
+    req<{ ok: boolean }>(`/api/bc/admin/categories/${id}/move?direction=${direction}`, {
+      method: 'POST',
+    }, true),
+  createItem: (data: Partial<BcItem>) =>
+    req<BcItem>('/api/bc/admin/items', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  updateItem: (id: number, data: Partial<BcItem>) =>
+    req<BcItem>(`/api/bc/admin/items/${id}`, {
+      method: 'PUT', body: JSON.stringify(data),
+    }, true),
+  deleteItem: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/items/${id}`, { method: 'DELETE' }, true),
+  moveItem: (id: number, direction: 'up' | 'down') =>
+    req<{ ok: boolean }>(`/api/bc/admin/items/${id}/move?direction=${direction}`, {
+      method: 'POST',
+    }, true),
+  createProduct: (data: Partial<BcProduct>) =>
+    req<BcProduct>('/api/bc/admin/products', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  updateProduct: (id: number, data: Partial<BcProduct>) =>
+    req<BcProduct>(`/api/bc/admin/products/${id}`, {
+      method: 'PUT', body: JSON.stringify(data),
+    }, true),
+  deleteProduct: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/products/${id}`, { method: 'DELETE' }, true),
+  suppliers: () => req<{ suppliers: string[] }>('/api/bc/admin/suppliers', {}, true),
+  deliveries: () => req<{ deliveries: BcDelivery[] }>('/api/bc/admin/deliveries', {}, true),
+  delivery: (id: number) => req<BcDelivery>(`/api/bc/admin/deliveries/${id}`, {}, true),
+  createDelivery: (data: BcDeliveryIn) =>
+    req<BcDelivery>('/api/bc/admin/deliveries', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  deleteDelivery: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/deliveries/${id}`, { method: 'DELETE' }, true),
+  saveRecipe: (itemId: number, lines: { product_id: number; qty: number }[]) =>
+    req<{ ok: boolean; cost: number }>(`/api/bc/admin/items/${itemId}/recipe`, {
+      method: 'PUT', body: JSON.stringify({ lines }),
+    }, true),
+}

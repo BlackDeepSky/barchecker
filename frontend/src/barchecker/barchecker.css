@@ -1,0 +1,239 @@
+/* BarChecker использует общий дизайн bar-app; здесь только точечные надстройки. */
+
+/* Акцент заведения подменяет латунь бара: шапка, активная вкладка, плашки. */
+.bc-accent {
+  --bar-brass: var(--bc-accent, #c9a24a);
+  --bar-brass-soft: color-mix(in srgb, var(--bc-accent, #c9a24a) 18%, transparent);
+  --bar-brass-bg: color-mix(in srgb, var(--bc-accent, #c9a24a) 10%, transparent);
+  --bar-brass-ink: color-mix(in srgb, var(--bc-accent, #c9a24a) 62%, white);
+}
+
+:root[data-theme="light"] .bc-accent {
+  --bar-brass-ink: color-mix(in srgb, var(--bc-accent, #c9a24a) 70%, black);
+}
+
+.bc-appbar-mark {
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--bar-serif, Georgia, serif);
+  font-size: 22px;
+  font-weight: 700;
+  background: #000;
+  color: var(--bar-brass-ink, #c9a24a);
+}
+
+.bc-lang-label { font-size: 11px; font-weight: 700; letter-spacing: .05em; }
+
+.bc-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bc-cat-actions { display: inline-flex; align-items: center; gap: 2px; }
+.bc-add-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--bar-brass-ink, #c9a24a);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bc-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.bc-checks label { display: inline-flex; align-items: center; gap: 6px; }
+.bc-checks input { width: 17px; height: 17px; }
+.bc-order-actions { display: inline-flex; gap: 10px; margin-left: auto; }
+.bc-order-actions .bar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bar-brass-ink, #c9a24a);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Палитра цветов — в стиле бара, без ввода HEX. */
+.bc-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bc-color {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14);
+  cursor: pointer;
+}
+.bc-color.is-active { border-color: var(--ink); outline: 2px solid var(--surface); }
+.bc-color-custom {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: conic-gradient(#c9a24a, #b0653a, #2f6b57, #2d4f7c, #7a5c8e, #c9a24a);
+}
+.bc-color-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.bc-color-custom span {
+  position: relative;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+
+.bc-logo-line { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.bc-logo-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+.bc-logo-empty {
+  display: grid;
+  place-items: center;
+  border-style: dashed;
+  color: var(--ink-3);
+  font-size: 10.5px;
+}
+
+/* Публичное меню: та же карта, что в баре, плюс QR-подвал. */
+.bc-public-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 12px 2px 0;
+  border-top: 1px solid var(--border);
+}
+.bc-footer-title { color: var(--ink); font-size: 14px; font-weight: 700; }
+.bc-footer-sub { margin-top: 2px; color: var(--ink-2); font-size: 11px; }
+.bc-qr-small { width: 74px; height: 74px; }
+
+.bc-page-break { break-before: page; }
+
+/* Приходы: строки формы на телефоне идут в две колонки, продукт — во всю ширину. */
+.bc-delivery-line { width: 100%; text-align: left; }
+
+.bc-delivery-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 38px;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.bc-delivery-row .bc-delivery-product { grid-column: 1 / -1; }
+.bc-delivery-line-total {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 600px) {
+  .bc-delivery-row {
+    grid-template-columns: minmax(0, 1fr) 78px 108px 38px;
+    gap: 8px;
+  }
+}
+
+.bc-delivery-lines { margin-top: 6px; }
+.bc-delivery-line-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+.bc-delivery-line-row:first-child { border-top: 0; }
+.bc-delivery-line-name { font-size: 13px; font-weight: 600; line-height: 1.25; }
+.bc-delivery-line-qty { color: var(--ink-3); font-size: 11px; }
+.bc-delivery-line-money {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* QR-карточка */
+.bc-qr-card {
+  max-width: 360px;
+  margin: 16px auto;
+  padding: 22px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  text-align: center;
+  box-shadow: var(--shadow);
+}
+.bc-qr-name { color: var(--ink); font-family: var(--bar-serif, Georgia, serif); font-size: 22px; font-weight: 700; }
+.bc-qr-title { margin-top: 3px; color: var(--ink-2); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; }
+.bc-qr-big { display: block; width: min(260px, 70vw); height: auto; margin: 16px auto 10px; }
+.bc-qr-hint { color: var(--ink-2); font-size: 12px; }
+
+@page { size: A5 portrait; margin: 8mm; }
+
+@media print {
+  html, body { background: #fff !important; }
+  body.bar-app { background: #fff !important; }
+  .bar-appbar-actions, .bar-menu-controls, .bar-tabs, .bar-action, .bar-toast,
+  .bar-error-dismiss, .bc-public-footer .bc-qr-small + * { display: none !important; }
+  .bar-page { padding: 0 !important; background: #fff !important; color: #000 !important; }
+  .bar-appbar { padding: 0 0 4mm !important; background: none !important; border: 0 !important; }
+  .bar-appbar-logo, .bc-appbar-mark { width: 14mm !important; height: 14mm !important; border-radius: 3mm !important; }
+  .bar-appbar-name, .bar-appbar-title { font-size: 20pt !important; }
+  .bar-appbar-prev, .bar-eyebrow { font-size: 7pt !important; }
+  .bar-menu-sheet {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 5mm !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+  .bar-menu-cat { margin-bottom: 4mm !important; }
+  .bar-menu-cat-title { font-size: 8pt !important; margin-bottom: 1.5mm !important; }
+  .bar-menu-cat-title.is-major { font-size: 11pt !important; }
+  .bar-menu-line { padding: 1.2mm 0 !important; }
+  .bar-menu-line-name { font-size: 9pt !important; }
+  .bar-menu-line-price { font-size: 9pt !important; }
+  .bar-menu-line-sub { font-size: 7pt !important; }
+  .bc-public-footer { display: flex !important; margin-top: 5mm !important; padding-top: 3mm !important; }
+  .bc-qr-small { width: 20mm !important; height: 20mm !important; }
+  .bc-qr-card { box-shadow: none !important; border: 1px solid #ccc !important; }
+  .bc-qr-big { width: 55mm !important; height: 55mm !important; }
+}
