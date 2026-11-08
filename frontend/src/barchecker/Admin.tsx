@@ -9,7 +9,7 @@ import {
 } from './api'
 import BarCheckerShell from './BarCheckerShell'
 import Deliveries from './Deliveries'
-import { plural, splitColumns } from './columns'
+import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
 type Tab = 'menu' | 'products' | 'deliveries' | 'settings'
@@ -296,7 +296,7 @@ export default function BarCheckerAdmin() {
                     </span>
                     <span className="bar-menu-line-sub">
                       <span>{p.category || 'без категории'}</span>
-                      {p.volume != null && <span>{p.volume} {p.unit}</span>}
+                      {p.volume != null && <span>{volumeText(p.volume, p.unit)}</span>}
                       {p.supplier && <span>{p.supplier}</span>}
                     </span>
                   </button>
@@ -520,7 +520,7 @@ export default function BarCheckerAdmin() {
                     <option value={0}>— продукт —</option>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.volume != null ? ` · ${p.volume} ${p.unit}` : ''}
+                        {p.name}{p.volume != null ? ` · ${volumeText(p.volume, p.unit)}` : ''}
                       </option>
                     ))}
                   </select>

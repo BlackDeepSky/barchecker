@@ -4,6 +4,7 @@ import Modal from '../components/Modal'
 import {
   bcApi, type BcDelivery, type BcDeliveryIn, type BcProduct,
 } from './api'
+import { plural, volumeText } from './columns'
 import './barchecker.css'
 
 type DraftLine = { product_id: number; qty: string; price_net: string }
@@ -203,7 +204,7 @@ export default function Deliveries({
 
       <div className="bar-menu-controls">
         <div className="bar-menu-meta">
-          <span><b>{rows.length}</b> приходов</span>
+          <span><b>{rows.length}</b> {plural(rows.length, ['приход', 'прихода', 'приходов'])}</span>
           <span className="bar-dot">·</span>
           <span>за месяц <b>{money(monthTotal, currency)}</b></span>
         </div>
@@ -313,7 +314,7 @@ export default function Deliveries({
                     <option value={0}>— продукт —</option>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.volume != null ? ` · ${p.volume} ${p.unit}` : ''}
+                        {p.name}{p.volume != null ? ` · ${volumeText(p.volume, p.unit)}` : ''}
                       </option>
                     ))}
                   </select>

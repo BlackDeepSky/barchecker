@@ -20,3 +20,8 @@ export function plural(n: number, forms: [string, string, string]): string {
   if (mod10 === 1) return forms[0]
   return forms[2]
 }
+
+/** Объём упаковки по-русски: 0.7 -> «0,7 л». */
+export function volumeText(volume: number | null | undefined, unit: string): string {
+  return volume == null ? '' : `${volume.toLocaleString('ru-RU')} ${unit}`
+}
