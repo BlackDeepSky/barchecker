@@ -17,10 +17,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 
 def _frontend_dir() -> str:
-    path = FRONTEND_DIST or os.path.join(REPO_ROOT, "frontend", "dist")
-    if not os.path.isabs(path):
-        path = os.path.join(REPO_ROOT, path)
-    return path
+    path = FRONTEND_DIST or "dist"
+    if os.path.isabs(path):
+        return path
+    return os.path.join(REPO_ROOT, "frontend", path)
 
 
 @asynccontextmanager
