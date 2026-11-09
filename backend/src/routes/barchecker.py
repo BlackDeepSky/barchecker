@@ -1291,7 +1291,7 @@ def admin_home(_=Depends(verify_bar_user)):
             }
     attention = []
     if products == 0:
-        attention.append({"kind": "products", "text": "Добавьте продукты — без них нет меню и склада"})
+        attention.append({"kind": "products", "text": "Добавьте продукты"})
     if draft_out is not None:
         attention.append({
             "kind": "draft",

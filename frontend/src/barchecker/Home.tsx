@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronRight, ClipboardList, RefreshCw, Truck } from 'lucide-react'
+import { Check, ChevronRight, ClipboardList, RefreshCw } from 'lucide-react'
 import { bcApi, type BcHome } from './api'
 import { plural } from './columns'
 import './barchecker.css'
@@ -211,14 +211,6 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
         </div>
       </div>
 
-      {data.stock.items === 0 && (
-        <button type="button" className="bar-message bc-draft-banner"
-                onClick={() => onGo('products')}>
-          <Truck size={17} />
-          <span>Склад пуст: добавьте продукты и внесите приход</span>
-          <span className="bar-link">Перейти</span>
-        </button>
-      )}
     </div>
   )
 }
