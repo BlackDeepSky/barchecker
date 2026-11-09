@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Check, FlaskConical, Plus, Save, Trash2, X } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcProduct, type BcSemi } from './api'
-import { volumeText } from './columns'
+import { plural, volumeText } from './columns'
 import './barchecker.css'
 
 type DraftLine = { component_id: number; qty: string }
@@ -24,13 +24,14 @@ function lineCost(product: BcProduct | undefined, qty: number): number {
   return qty / (product.volume * 1000) * product.price
 }
 
-const empty = (): Draft => ({ name: '', volume: '0.5', unit: 'л', lines: [] })
+const empty = (): Draft => ({ name: '', volume: '0,5', unit: 'л', lines: [] })
 
 /** Полуфабрикаты: сиропы, настойки. Цена считается из состава, не вводится. */
 export default function Semis({
-  products, onChanged,
+  products, currency, onChanged,
 }: {
   products: BcProduct[]
+  currency: string
   onChanged: () => Promise<void> | void
 }) {
   const [rows, setRows] = useState<BcSemi[]>([])
@@ -58,7 +59,7 @@ export default function Semis({
   const openEdit = (semi: BcSemi) => setForm({
     id: semi.id,
     name: semi.name,
-    volume: semi.volume != null ? String(semi.volume) : '',
+    volume: semi.volume != null ? String(semi.volume).replace('.', ',') : '',
     unit: semi.unit === 'кг' ? 'кг' : 'л',
     lines: (semi.lines || []).map((line) => ({
       component_id: line.component_id,
@@ -138,7 +139,7 @@ export default function Semis({
 
       <div className="bar-menu-controls">
         <div className="bar-menu-meta">
-          <span><b>{rows.length}</b> полуфабрикатов</span>
+          <span><b>{rows.length}</b> {plural(rows.length, ['полуфабрикат', 'полуфабриката', 'полуфабрикатов'])}</span>
         </div>
         <button type="button" className="btn btn-primary" onClick={openNew}>
           <Plus size={16} /> Полуфабрикат
@@ -164,12 +165,12 @@ export default function Semis({
                   <span className="bar-menu-line-name">{semi.name}</span>
                   <span className="bar-menu-line-dots" aria-hidden="true" />
                   <span className="bar-menu-line-price">
-                    {semi.cost != null ? num(semi.cost) : '—'}
+                    {semi.cost != null ? `${num(semi.cost)} ${currency}` : '—'}
                   </span>
                 </span>
                 <span className="bar-menu-line-sub">
                   <span>партия {semi.volume != null ? volumeText(semi.volume, semi.unit) : '—'}</span>
-                  <span>{(semi.lines || []).length} компонентов</span>
+                  <span>{(semi.lines || []).length} {plural((semi.lines || []).length, ['компонент', 'компонента', 'компонентов'])}</span>
                 </span>
               </button>
             ))}
@@ -274,18 +275,18 @@ export default function Semis({
                   </button>
                   {lineNet > 0 && (
                     <span className="bc-semi-line-cost">
-                      = {num(lineNet)} BYN
+                      = {num(lineNet)} {currency}
                     </span>
                   )}
                 </div>
               )
             })}
             <div className="bar-form-calc">
-              <span>Партия <b>{num(draftCost)}</b></span>
+              <span>Партия <b>{num(draftCost)} {currency}</b></span>
               {Number(String(form.volume).replace(',', '.')) > 0 && (
                 <span>
                   за 1 {form.unit}{' '}
-                  <b>{num(draftCost / (Number(String(form.volume).replace(',', '.')) || 1))}</b>
+                  <b>{num(draftCost / (Number(String(form.volume).replace(',', '.')) || 1))} {currency}</b>
                 </span>
               )}
             </div>

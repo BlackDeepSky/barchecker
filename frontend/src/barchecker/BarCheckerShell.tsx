@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, Sun, Truck,
-  Wallet, Warehouse, Wine,
+  Boxes, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, Sun, Tag,
+  Truck, Wallet, Warehouse, Wine,
 } from 'lucide-react'
 import { clearSession, getRole } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'finance' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'finance' | 'prices' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
   { id: 'home', label: 'Главная', icon: Home },
@@ -29,7 +29,8 @@ export default function BarCheckerShell({
   const [theme, setThemeState] = useState<Theme>(getEffectiveTheme())
   const [sheetOpen, setSheetOpen] = useState(false)
   const admin = getRole() === 'admin'
-  const sheetActive = tab === 'products' || tab === 'semis' || tab === 'finance' || tab === 'settings'
+  const sheetActive = tab === 'products' || tab === 'semis' || tab === 'finance'
+    || tab === 'prices' || tab === 'settings'
 
   useEffect(() => {
     fetch('/api/bc/public/settings')
@@ -167,6 +168,12 @@ export default function BarCheckerShell({
                   <Wallet size={19} />
                   <span className="bar-sheet-label">Финансы</span>
                   <span className="bar-sheet-hint">выручка, расходы, прибыль</span>
+                </button>
+                <button type="button" className="bar-sheet-item"
+                        onClick={() => pick('prices')}>
+                  <Tag size={19} />
+                  <span className="bar-sheet-label">Поставщики и цены</span>
+                  <span className="bar-sheet-hint">последняя закупка</span>
                 </button>
                 <button type="button" className="bar-sheet-item"
                         onClick={() => pick('settings')}>

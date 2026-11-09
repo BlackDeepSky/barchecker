@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, Check, ClipboardList, Copy, History, Save, Search, ShoppingCart, Trash2, Warehouse, X,
+  ArrowLeft, Check, ClipboardList, Copy, History, Printer, Save, Search, ShoppingCart, Trash2, Warehouse, X,
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcOrder, type BcRecount, type BcRecountItem, type BcStock } from './api'
@@ -218,6 +218,44 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
     }
   }
 
+  const printRecount = () => {
+    if (!draft) return
+    const esc = (value: string) => value.replace(/[&<>"]/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] || ch
+    ))
+    const rows = (draft.items || []).map((item, index) => `
+      <tr>
+        <td>${index + 1}. ${esc(item.name)}</td>
+        <td class="num">${num(display(item.expected_base, item.unit))} ${item.unit}</td>
+        <td class="blank"></td>
+      </tr>`).join('')
+    const win = window.open('', '_blank', 'width=800,height=1000')
+    if (!win) return
+    win.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8">
+      <title>Переучёт</title>
+      <style>
+        @page { size: A4; margin: 12mm; }
+        body { font-family: -apple-system, "Segoe UI", sans-serif; color: #111; }
+        h1 { font-size: 20pt; margin: 0 0 2mm; }
+        .meta { color: #555; font-size: 9pt; margin-bottom: 6mm; }
+        table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+        th, td { border-bottom: 1px solid #bbb; padding: 2.2mm 1.5mm; text-align: left; }
+        th { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: #555; }
+        .num { width: 28mm; text-align: right; font-variant-numeric: tabular-nums; }
+        .blank { width: 28mm; border-bottom: 1px solid #333; }
+        .foot { margin-top: 6mm; font-size: 9pt; color: #555; display: flex; justify-content: space-between; }
+      </style></head><body>
+      <h1>Переучёт бара</h1>
+      <div class="meta">${new Date().toLocaleDateString('ru-RU')} · позиций: ${draft.positions}</div>
+      <table><thead><tr><th>Продукт</th><th class="num">Ожидается</th><th class="num">Факт</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+      <div class="foot"><span>Бармен: ____________________</span><span>Проверил: ____________________</span></div>
+      </body></html>`)
+    win.document.close()
+    win.focus()
+    window.setTimeout(() => win.print(), 300)
+  }
+
   const removeDraft = async () => {
     if (!draft || !window.confirm('Удалить черновик переучёта? Замеры пропадут.')) return
     setBusy(true)
@@ -323,6 +361,10 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
                     disabled={busy || local.counted === 0}
                     onClick={() => setCompleteOpen(true)}>
               <Check size={16} /> Завершить
+            </button>
+            <button type="button" className="bar-action" aria-label="Печать переучёта"
+                    title="Печать переучёта" onClick={printRecount}>
+              <Printer size={16} />
             </button>
             <button type="button" className="bar-action" aria-label="Удалить черновик"
                     title="Удалить черновик" disabled={busy}

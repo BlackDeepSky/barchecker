@@ -1551,6 +1551,49 @@ def delete_recount(recount_id: int, _=Depends(verify_bar_user)):
     return {"ok": True}
 
 
+# ------------------------------------------------------------ поставщики и цены
+
+
+@router.get("/admin/prices")
+def list_prices(_=Depends(verify_bar_admin)):
+    """Последняя и предыдущая закупочная цена по каждому продукту."""
+    with get_db() as conn:
+        products = conn.execute(
+            "SELECT * FROM bc_products WHERE is_semi=FALSE "
+            "ORDER BY category, name").fetchall()
+        rows = conn.execute(
+            "SELECT l.product_id, l.price_net, d.doc_date, d.supplier, d.id AS delivery_id "
+            "FROM bc_delivery_lines l JOIN bc_deliveries d ON d.id = l.delivery_id "
+            "ORDER BY l.product_id, d.doc_date DESC, d.id DESC, l.id DESC").fetchall()
+    last, previous = {}, {}
+    for row in rows:
+        pid = row["product_id"]
+        price = float(row["price_net"] or 0)
+        if pid not in last:
+            last[pid] = {**dict(row), "price": price}
+        elif pid not in previous and price != last[pid]["price"]:
+            previous[pid] = {**dict(row), "price": price}
+    items = []
+    for product in products:
+        pid = product["id"]
+        current = last.get(pid)
+        prev = previous.get(pid)
+        last_price = current["price"] if current else None
+        prev_price = prev["price"] if prev else None
+        change = (round((last_price - prev_price) / prev_price * 100, 1)
+                  if last_price is not None and prev_price else None)
+        items.append({
+            **_product_dict(product),
+            "last_price": last_price,
+            "prev_price": prev_price,
+            "change_pct": change,
+            "last_date": current["doc_date"].isoformat() if current else "",
+            "last_supplier": current["supplier"] if current else "",
+        })
+    suppliers = sorted({row["supplier"] for row in rows if row["supplier"]})
+    return {"items": items, "suppliers": suppliers}
+
+
 # ------------------------------------------------------------------ финансы
 
 

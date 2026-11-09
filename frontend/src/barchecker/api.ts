@@ -217,6 +217,14 @@ export interface BcExpense {
   note: string
 }
 
+export interface BcPrice extends BcProduct {
+  last_price: number | null
+  prev_price: number | null
+  change_pct: number | null
+  last_date: string
+  last_supplier: string
+}
+
 export interface BcFinance {
   month: string
   revenue: number
@@ -387,6 +395,7 @@ export const bcApi = {
     req<{ ok: boolean }>(`/api/bc/admin/deliveries/${id}`, { method: 'DELETE' }, true),
   stock: () => req<BcStock>('/api/bc/admin/stock', {}, true),
   home: () => req<BcHome>('/api/bc/admin/home', {}, true),
+  prices: () => req<{ items: BcPrice[]; suppliers: string[] }>('/api/bc/admin/prices', {}, true),
   finance: (month: string) =>
     req<BcFinance>(`/api/bc/admin/finance?month=${month}`, {}, true),
   saveRevenue: (month: string, amount: number, note: string) =>
