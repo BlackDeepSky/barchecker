@@ -205,7 +205,7 @@ def seed(env):
         number = len(test_recounts) + 1
         draft = call("/api/bc/admin/recounts", method="POST")
         items = draft.get("items") or []
-        stock = {item["product_id"]: item for item in call("/api/bc/admin/stock")["items"]}
+        stock = {item["id"]: item for item in call("/api/bc/admin/stock")["items"]}
         payload = []
         for item in items:
             current = float(stock.get(item["product_id"], {}).get("stock_base", 0))
