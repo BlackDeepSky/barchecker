@@ -302,6 +302,25 @@ export default function Stock({
     }
   }
 
+  if (view === 'supplies') {
+    return (
+      <main>
+        <div className="bar-segments" role="tablist" aria-label="Склад">
+          <button type="button" role="tab" className="bar-segment"
+                  onClick={() => onView('stock')}>
+            <Warehouse size={15} /> Остатки
+          </button>
+          <button type="button" role="tab" aria-selected className="bar-segment active">
+            <Truck size={15} /> Поставки
+          </button>
+        </div>
+        <Deliveries products={products} currency={currency} onSaved={onDeliverySaved}
+                     pendingScan={pendingDelivery}
+                     onScanConsumed={onDeliveryScanConsumed} />
+      </main>
+    )
+  }
+
   return (
     <main className={view === 'recount' ? 'bc-recount-page' : undefined}>
       {error && (
