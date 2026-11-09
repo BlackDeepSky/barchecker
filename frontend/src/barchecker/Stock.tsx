@@ -513,7 +513,7 @@ export default function Stock({ currency }: { currency: string }) {
           <div className="bar-menu-meta">
             <span>{detail.counted} из {detail.positions} поз.</span>
             <span className="bar-dot">·</span>
-            <span>приход {money(detail.purchases, currency)}</span>
+            <span>приход с НДС {money(detail.purchases, currency)}</span>
             {detail.revenue != null && (
               <>
                 <span className="bar-dot">·</span>

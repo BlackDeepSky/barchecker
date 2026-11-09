@@ -1110,11 +1110,13 @@ def complete_recount(recount_id: int, data: RecountCompleteIn,
         previous = conn.execute(
             "SELECT counted_at FROM bc_recounts WHERE status='completed' AND id<>%s "
             "ORDER BY completed_at DESC LIMIT 1", (recount_id,)).fetchone()
-        query = ("SELECT COALESCE(SUM(total_net), 0) AS total FROM bc_deliveries "
-                 "WHERE doc_date <= CURRENT_DATE")
+        # Как в bar.*: приход периода — с НДС, границы [день прошлого
+        # переучёта, сегодня). Сегодняшние ТТН попадут в следующий период.
+        query = ("SELECT COALESCE(SUM(total_gross), 0) AS total FROM bc_deliveries "
+                 "WHERE doc_date < CURRENT_DATE")
         params = []
         if previous is not None and previous["counted_at"] is not None:
-            query += " AND doc_date > %s"
+            query += " AND doc_date >= %s"
             params.append(previous["counted_at"].date())
         purchases = round(float(conn.execute(query, tuple(params)).fetchone()["total"]), 2)
         conn.execute(
