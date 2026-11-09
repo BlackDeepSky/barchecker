@@ -784,7 +784,10 @@ def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user))
             lines = conn.execute(
                 "SELECT COUNT(*) AS n FROM bc_delivery_lines WHERE product_id=%s",
                 (product_id,)).fetchone()["n"]
-            if moves or lines:
+            counted = conn.execute(
+                "SELECT COUNT(*) AS n FROM bc_recount_items WHERE product_id=%s",
+                (product_id,)).fetchone()["n"]
+            if moves or lines or counted:
                 raise HTTPException(
                     409,
                     detail="Объём и единицу нельзя менять: у продукта уже есть приходы или переучёты")

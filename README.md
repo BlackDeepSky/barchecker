@@ -1,7 +1,8 @@
 # BarChecker
 
 White-label продукт для бара: меню-конструктор, продукты и состав с
-себестоимостью, приходы (ТТН), публичное меню RU/EN, печать A5 и QR.
+себестоимостью, приходы (ТТН), склад и переучёт с расхождениями, публичное
+меню RU/EN, печать A5 и QR.
 
 Первый клиент — `client.blackdeepsky.by`. Текущий `bar.blackdeepsky.by` живёт
 в отдельном репозитории `logist_helper` и этим проектом не затрагивается.
@@ -24,7 +25,7 @@ backend/src/
 frontend/src/
   App.tsx            /menu, /menu/qr, кабинет
   components/        Modal, BarAuthGate
-  barchecker/        меню, продукты, приходы, настройки
+  barchecker/        меню, продукты, приходы, склад, настройки
   styles.css         дизайн-система бара (форк)
 deploy/
   barchecker.sh      git pull + сборка + рестарт
