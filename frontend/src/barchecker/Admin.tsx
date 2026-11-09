@@ -9,10 +9,11 @@ import {
 } from './api'
 import BarCheckerShell from './BarCheckerShell'
 import Deliveries from './Deliveries'
+import Stock from './Stock'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
-type Tab = 'menu' | 'products' | 'deliveries' | 'settings'
+type Tab = 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
 type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
@@ -310,6 +311,10 @@ export default function BarCheckerAdmin() {
       {tab === 'deliveries' && data && (
         <Deliveries products={products} currency={settings?.currency || 'BYN'}
                      onSaved={load} />
+      )}
+
+      {tab === 'stock' && (
+        <Stock currency={settings?.currency || 'BYN'} />
       )}
 
       {tab === 'settings' && settings && (

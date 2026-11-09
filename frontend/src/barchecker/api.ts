@@ -137,6 +137,49 @@ export interface BcDeliveryIn {
   lines: { product_id: number; qty: number; price_net: number }[]
 }
 
+export interface BcStockItem extends BcProduct {
+  stock_base: number
+  stock_display: number
+  stock_value: number
+}
+
+export interface BcStock {
+  items: BcStockItem[]
+  totals: { value: number; liters: number; kg: number; pieces: number }
+  based_on: string
+}
+
+export interface BcRecountItem {
+  id: number
+  product_id: number
+  name: string
+  unit: 'л' | 'кг' | 'шт'
+  volume: number | null
+  price: number | null
+  expected_base: number
+  actual_base: number | null
+  variance_base: number | null
+  variance_value: number
+}
+
+export interface BcRecount {
+  id: number
+  status: 'draft' | 'completed'
+  note: string
+  revenue: number | null
+  purchases: number | null
+  counted_at: string
+  completed_at: string
+  created_at: string
+  positions: number
+  counted: number
+  shortage_value: number
+  surplus_value: number
+  markup: number | null
+  foodcost: number | null
+  items?: BcRecountItem[]
+}
+
 function token(): string {
   return getToken()
 }
@@ -238,6 +281,24 @@ export const bcApi = {
     }, true),
   deleteDelivery: (id: number) =>
     req<{ ok: boolean }>(`/api/bc/admin/deliveries/${id}`, { method: 'DELETE' }, true),
+  stock: () => req<BcStock>('/api/bc/admin/stock', {}, true),
+  recounts: () => req<{ recounts: BcRecount[] }>('/api/bc/admin/recounts', {}, true),
+  recount: (id: number) => req<BcRecount>(`/api/bc/admin/recounts/${id}`, {}, true),
+  startRecount: () => req<BcRecount>('/api/bc/admin/recounts', { method: 'POST' }, true),
+  saveRecountItems: (id: number, items: { product_id: number; actual_base: number | null }[]) =>
+    req<BcRecount>(`/api/bc/admin/recounts/${id}/items`, {
+      method: 'PUT', body: JSON.stringify({ items }),
+    }, true),
+  completeRecount: (
+    id: number,
+    items: { product_id: number; actual_base: number | null }[],
+    revenue: number | null,
+    note: string,
+  ) => req<BcRecount>(`/api/bc/admin/recounts/${id}/complete`, {
+    method: 'POST', body: JSON.stringify({ items, revenue, note }),
+  }, true),
+  deleteRecount: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/recounts/${id}`, { method: 'DELETE' }, true),
   saveRecipe: (itemId: number, lines: { product_id: number; qty: number }[]) =>
     req<{ ok: boolean; cost: number }>(`/api/bc/admin/items/${itemId}/recipe`, {
       method: 'PUT', body: JSON.stringify({ lines }),

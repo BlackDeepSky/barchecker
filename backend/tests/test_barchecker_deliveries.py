@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 from fastapi import HTTPException  # noqa: E402
 
 from src.routes.barchecker import (  # noqa: E402
-    _base_qty, _gross_price, _parse_doc_date,
+    _base_qty, _gross_price, _parse_doc_date, _stock_row, _variance_value,
 )
 
 
@@ -46,6 +46,29 @@ class DeliveryMathTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as ctx:
             _parse_doc_date("08.11.2026")
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_variance_value_liters(self):
+        # Недостача 500 мл при цене 10 BYN/л — это 5 BYN.
+        self.assertEqual(_variance_value("л", -500, 10), -5.0)
+        self.assertEqual(_variance_value("кг", 250, 8), 2.0)
+
+    def test_variance_value_pieces(self):
+        self.assertEqual(_variance_value("шт", 3, 2), 6.0)
+
+    def test_stock_row_liters_and_pieces(self):
+        liters = _stock_row({
+            "id": 1, "name": "Джин", "category": "Джин", "volume": 0.7,
+            "unit": "л", "price": 10, "supplier": "", "stock_base": 1400,
+        })
+        self.assertEqual(liters["stock_display"], 1.4)
+        self.assertEqual(liters["stock_value"], 14.0)
+
+        pieces = _stock_row({
+            "id": 2, "name": "Банка", "category": "Прочее", "volume": None,
+            "unit": "шт", "price": 2, "supplier": "", "stock_base": 5,
+        })
+        self.assertEqual(pieces["stock_display"], 5)
+        self.assertEqual(pieces["stock_value"], 10.0)
 
 
 if __name__ == "__main__":

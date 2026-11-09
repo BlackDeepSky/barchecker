@@ -5,6 +5,7 @@
 """
 
 import io
+import math
 import os
 import uuid
 from datetime import date
@@ -90,6 +91,21 @@ class DeliveryIn(BaseModel):
     vat_pct: float = 20
     note: str = ""
     lines: list[DeliveryLineIn] = []
+
+
+class RecountItemIn(BaseModel):
+    product_id: int
+    actual_base: float | None = None
+
+
+class RecountItemsIn(BaseModel):
+    items: list[RecountItemIn] = []
+
+
+class RecountCompleteIn(BaseModel):
+    items: list[RecountItemIn] = []
+    revenue: float | None = None
+    note: str = ""
 
 
 def _clean(value, limit=200) -> str:
@@ -237,6 +253,127 @@ def _delivery_detail(conn, delivery_id: int) -> dict:
         raise HTTPException(404, detail="Приход не найден")
     data = _delivery_dict(row)
     data["lines"] = _delivery_lines(conn, delivery_id)
+    return data
+
+
+# ------------------------------------------------------------------ склад
+
+
+def _variance_value(unit: str, variance_base, price) -> float:
+    """Стоимость расхождения: для л/кг база в мл/г, для штук — уже штуки."""
+    if variance_base is None or price is None:
+        return 0.0
+    factor = 1.0 if unit == "шт" else 1000.0
+    return round(float(variance_base) / factor * float(price), 2)
+
+
+def _recount_row(conn, recount_id: int):
+    row = conn.execute(
+        "SELECT * FROM bc_recounts WHERE id=%s", (recount_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Переучёт не найден")
+    return row
+
+
+def _recount_items(conn, recount_id: int) -> list:
+    rows = conn.execute(
+        "SELECT * FROM bc_recount_items WHERE recount_id=%s ORDER BY name, id",
+        (recount_id,)).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["expected_base"] = float(item["expected_base"] or 0)
+        item["actual_base"] = (float(item["actual_base"])
+                               if item["actual_base"] is not None else None)
+        item["variance_base"] = (float(item["variance_base"])
+                                 if item["variance_base"] is not None else None)
+        item["price"] = float(item["price"]) if item["price"] is not None else None
+        item["variance_value"] = _variance_value(
+            item["unit"], item["variance_base"], item["price"])
+        items.append(item)
+    return items
+
+
+def _apply_recount_items(conn, recount_id: int, lines) -> None:
+    """Сохраняет замеры черновика. Пустое поле — «ещё не считали», а не ноль."""
+    for line in lines:
+        row = conn.execute(
+            "SELECT * FROM bc_recount_items WHERE recount_id=%s AND product_id=%s",
+            (recount_id, line.product_id)).fetchone()
+        if row is None:
+            raise HTTPException(
+                400, detail=f"Продукт {line.product_id} не входит в этот переучёт")
+        actual = None
+        if line.actual_base is not None:
+            actual = round(float(line.actual_base), 3)
+            if not math.isfinite(actual) or actual < 0:
+                raise HTTPException(
+                    400, detail=f"«{row['name']}»: факт не может быть отрицательным")
+        variance = None if actual is None else round(
+            actual - float(row["expected_base"] or 0), 3)
+        conn.execute(
+            "UPDATE bc_recount_items SET actual_base=%s, variance_base=%s "
+            "WHERE id=%s", (actual, variance, row["id"]))
+
+
+def _recount_totals(items: list) -> dict:
+    shortage = -sum(item["variance_value"] for item in items
+                    if item["variance_value"] < 0)
+    surplus = sum(item["variance_value"] for item in items
+                  if item["variance_value"] > 0)
+    return {"shortage_value": round(shortage, 2),
+            "surplus_value": round(surplus, 2)}
+
+
+def _recount_detail(conn, recount_id: int) -> dict:
+    row = _recount_row(conn, recount_id)
+    items = _recount_items(conn, recount_id)
+    data = dict(row)
+    for key in ("revenue", "purchases"):
+        data[key] = float(data[key]) if data[key] is not None else None
+    data["counted_at"] = data["counted_at"].isoformat() if data["counted_at"] else ""
+    data["completed_at"] = (data["completed_at"].isoformat()
+                            if data["completed_at"] else "")
+    data["created_at"] = data["created_at"].isoformat() if data["created_at"] else ""
+    data["positions"] = len(items)
+    data["counted"] = sum(1 for item in items if item["actual_base"] is not None)
+    data.update(_recount_totals(items))
+    revenue, purchases = data["revenue"], data["purchases"]
+    data["markup"] = (round(revenue / purchases, 2)
+                      if revenue and purchases else None)
+    data["foodcost"] = (round(purchases / revenue * 100, 1)
+                        if revenue and purchases else None)
+    data["items"] = items
+    return data
+
+
+def _recount_list_row(row) -> dict:
+    data = dict(row)
+    for key in ("revenue", "purchases", "shortage_value", "surplus_value"):
+        data[key] = float(data[key]) if data.get(key) is not None else 0.0
+    data["shortage_value"] = abs(data["shortage_value"])
+    data["counted_at"] = data["counted_at"].isoformat() if data["counted_at"] else ""
+    data["completed_at"] = (data["completed_at"].isoformat()
+                            if data["completed_at"] else "")
+    data["created_at"] = data["created_at"].isoformat() if data["created_at"] else ""
+    data["positions"] = int(data["positions"] or 0)
+    data["counted"] = int(data["counted"] or 0)
+    revenue, purchases = data["revenue"], data["purchases"]
+    data["markup"] = (round(revenue / purchases, 2)
+                      if revenue and purchases else None)
+    data["foodcost"] = (round(purchases / revenue * 100, 1)
+                        if revenue and purchases else None)
+    return data
+
+
+def _stock_row(row) -> dict:
+    data = _product_dict(row)
+    stock_base = round(float(data.get("stock_base") or 0), 3)
+    data["stock_base"] = stock_base
+    data["stock_display"] = round(
+        stock_base if data["unit"] == "шт" else stock_base / 1000, 3)
+    data["stock_value"] = (round(data["stock_display"] * float(data["price"]), 2)
+                           if data["price"] is not None else 0.0)
     return data
 
 
@@ -649,6 +786,18 @@ def delete_product(product_id: int, _=Depends(verify_bar_user)):
         if received:
             raise HTTPException(
                 409, detail=f"Продукт есть в {received} приходе(ах) — сначала удалите приход")
+        counted = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_recount_items WHERE product_id=%s",
+            (product_id,)).fetchone()["n"]
+        if counted:
+            raise HTTPException(
+                409, detail="Продукт есть в переучёте — удалите черновик или оставьте историю")
+        moved = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_stock_moves WHERE product_id=%s",
+            (product_id,)).fetchone()["n"]
+        if moved:
+            raise HTTPException(
+                409, detail="У продукта есть движения склада — удалить нельзя")
         conn.execute("DELETE FROM bc_products WHERE id=%s", (product_id,))
         conn.commit()
     return {"ok": True}
@@ -798,6 +947,164 @@ def delete_delivery(delivery_id: int, _=Depends(verify_bar_user)):
                 # действует. Пустая честнее старой: себестоимость не врёт.
                 conn.execute(
                     "UPDATE bc_products SET price=NULL WHERE id=%s", (product_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ склад
+
+
+@router.get("/admin/stock")
+def get_stock(_=Depends(verify_bar_user)):
+    """Текущий остаток — сумма всех движений, без отдельного «остатка» в карточке."""
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT p.*, COALESCE(SUM(m.qty_base), 0) AS stock_base "
+            "FROM bc_products p "
+            "LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
+            "GROUP BY p.id ORDER BY p.category, p.name, p.volume").fetchall()
+        last = conn.execute(
+            "SELECT counted_at FROM bc_recounts WHERE status='completed' "
+            "ORDER BY completed_at DESC LIMIT 1").fetchone()
+    items = [_stock_row(row) for row in rows]
+    totals = {"value": 0.0, "liters": 0.0, "kg": 0.0, "pieces": 0.0}
+    for item in items:
+        totals["value"] += item["stock_value"]
+        if item["unit"] == "шт":
+            totals["pieces"] += item["stock_display"]
+        elif item["unit"] == "кг":
+            totals["kg"] += item["stock_display"]
+        else:
+            totals["liters"] += item["stock_display"]
+    return {
+        "items": items,
+        "totals": {key: round(value, 2) for key, value in totals.items()},
+        "based_on": last["counted_at"].isoformat() if last and last["counted_at"] else "",
+    }
+
+
+@router.get("/admin/recounts")
+def list_recounts(limit: int = Query(50, ge=1, le=200),
+                  _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT r.*, "
+            "(SELECT COUNT(*) FROM bc_recount_items i WHERE i.recount_id=r.id) "
+            "  AS positions, "
+            "(SELECT COUNT(*) FROM bc_recount_items i WHERE i.recount_id=r.id "
+            "  AND i.actual_base IS NOT NULL) AS counted, "
+            "COALESCE((SELECT SUM(CASE WHEN i.variance_base < 0 "
+            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE 1000 END "
+            "       * COALESCE(i.price, 0) ELSE 0 END) "
+            "  FROM bc_recount_items i WHERE i.recount_id=r.id), 0) AS shortage_value, "
+            "COALESCE((SELECT SUM(CASE WHEN i.variance_base > 0 "
+            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE 1000 END "
+            "       * COALESCE(i.price, 0) ELSE 0 END) "
+            "  FROM bc_recount_items i WHERE i.recount_id=r.id), 0) AS surplus_value "
+            "FROM bc_recounts r "
+            "ORDER BY COALESCE(r.completed_at, r.created_at) DESC, r.id DESC "
+            "LIMIT %s", (limit,)).fetchall()
+    return {"recounts": [_recount_list_row(row) for row in rows]}
+
+
+@router.get("/admin/recounts/{recount_id}")
+def get_recount(recount_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        return _recount_detail(conn, recount_id)
+
+
+@router.post("/admin/recounts")
+def start_recount(_=Depends(verify_bar_user)):
+    """Начинает черновик. Если он уже есть — возвращает его, а не плодит второй."""
+    with get_db() as conn:
+        existing = conn.execute(
+            "SELECT id FROM bc_recounts WHERE status='draft' LIMIT 1").fetchone()
+        if existing is not None:
+            return _recount_detail(conn, existing["id"])
+        products = conn.execute("SELECT COUNT(*) AS n FROM bc_products").fetchone()["n"]
+        if not products:
+            raise HTTPException(400, detail="Сначала добавьте продукты")
+        row = conn.execute(
+            "INSERT INTO bc_recounts (status) VALUES ('draft') RETURNING id").fetchone()
+        # Ожидаемое фиксируем на момент старта: приходы после старта не должны
+        # задним числом менять базу расхождения.
+        conn.execute(
+            "INSERT INTO bc_recount_items (recount_id, product_id, name, unit, "
+            "volume, price, expected_base) "
+            "SELECT %s, p.id, p.name, p.unit, p.volume, p.price, "
+            "COALESCE((SELECT SUM(m.qty_base) FROM bc_stock_moves m "
+            "          WHERE m.product_id = p.id), 0) "
+            "FROM bc_products p", (row["id"],))
+        conn.commit()
+        return _recount_detail(conn, row["id"])
+
+
+@router.put("/admin/recounts/{recount_id}/items")
+def save_recount_items(recount_id: int, data: RecountItemsIn,
+                       _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = _recount_row(conn, recount_id)
+        if row["status"] != "draft":
+            raise HTTPException(409, detail="Переучёт уже проведён")
+        _apply_recount_items(conn, recount_id, data.items)
+        conn.commit()
+        return _recount_detail(conn, recount_id)
+
+
+@router.post("/admin/recounts/{recount_id}/complete")
+def complete_recount(recount_id: int, data: RecountCompleteIn,
+                     _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = _recount_row(conn, recount_id)
+        if row["status"] != "draft":
+            raise HTTPException(409, detail="Переучёт уже проведён")
+        _apply_recount_items(conn, recount_id, data.items)
+        items = _recount_items(conn, recount_id)
+        counted = [item for item in items if item["actual_base"] is not None]
+        if not counted:
+            raise HTTPException(400, detail="Посчитайте хотя бы одну позицию")
+        revenue = None
+        if data.revenue is not None:
+            revenue = round(float(data.revenue), 2)
+            if not math.isfinite(revenue) or revenue < 0:
+                raise HTTPException(400, detail="Выручка не может быть отрицательной")
+        previous = conn.execute(
+            "SELECT counted_at FROM bc_recounts WHERE status='completed' AND id<>%s "
+            "ORDER BY completed_at DESC LIMIT 1", (recount_id,)).fetchone()
+        query = ("SELECT COALESCE(SUM(total_net), 0) AS total FROM bc_deliveries "
+                 "WHERE doc_date <= CURRENT_DATE")
+        params = []
+        if previous is not None and previous["counted_at"] is not None:
+            query += " AND doc_date > %s"
+            params.append(previous["counted_at"].date())
+        purchases = round(float(conn.execute(query, tuple(params)).fetchone()["total"]), 2)
+        conn.execute(
+            "UPDATE bc_recounts SET status='completed', note=%s, revenue=%s, "
+            "purchases=%s, counted_at=NOW(), completed_at=NOW() WHERE id=%s",
+            (_clean(data.note, 300) or row["note"], revenue, purchases, recount_id))
+        for item in counted:
+            delta = round(item["actual_base"] - item["expected_base"], 3)
+            conn.execute(
+                "UPDATE bc_recount_items SET variance_base=%s WHERE id=%s",
+                (delta, item["id"]))
+            # Нулевую разницу не пишем: журнал движений должен быть коротким.
+            if abs(delta) > 1e-9:
+                conn.execute(
+                    "INSERT INTO bc_stock_moves (product_id, qty_base, kind, "
+                    "recount_id, note) VALUES (%s,%s,'recount',%s,%s)",
+                    (item["product_id"], delta, recount_id,
+                     f"Переучёт #{recount_id}"))
+        conn.commit()
+        return _recount_detail(conn, recount_id)
+
+
+@router.delete("/admin/recounts/{recount_id}")
+def delete_recount(recount_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = _recount_row(conn, recount_id)
+        if row["status"] != "draft":
+            raise HTTPException(409, detail="Проведённый переучёт нельзя удалить")
+        conn.execute("DELETE FROM bc_recounts WHERE id=%s", (recount_id,))
         conn.commit()
     return {"ok": True}
 

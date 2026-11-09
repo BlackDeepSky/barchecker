@@ -1,16 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, LogOut, Moon, Settings, Sun, Truck, Wine,
+  Boxes, Eye, LogOut, Moon, Settings, Sun, Truck, Warehouse, Wine,
 } from 'lucide-react'
 import { clearSession } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'menu' | 'products' | 'deliveries' | 'settings'
+type Tab = 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
   { id: 'menu', label: 'Меню', icon: Wine },
   { id: 'products', label: 'Продукты', icon: Boxes },
   { id: 'deliveries', label: 'Поставки', icon: Truck },
+  { id: 'stock', label: 'Склад', icon: Warehouse },
   { id: 'settings', label: 'Настройки', icon: Settings },
 ]
 

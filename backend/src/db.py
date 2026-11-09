@@ -253,6 +253,51 @@ def _ensure_barchecker_tables(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_bc_stock_moves_product "
         "ON bc_stock_moves(product_id, created_at)")
+    # Переучёт: снимок ожидаемого остатка и фактические замеры. Проведённый
+    # переучёт пишет разницу в bc_stock_moves, поэтому остаток всегда один —
+    # сумма движений, а не отдельное поле, которое можно забыть обновить.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_recounts (
+            id SERIAL PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'completed')),
+            note TEXT NOT NULL DEFAULT '',
+            revenue NUMERIC(12,2),
+            purchases NUMERIC(12,2),
+            counted_at TIMESTAMP,
+            completed_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT NOW()
+        )
+    """)
+    # Один черновик на заведение: иначе два бармена посчитают параллельно
+    # и спишут остаток дважды.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_bc_recounts_one_draft "
+        "ON bc_recounts(status) WHERE status = 'draft'")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_recount_items (
+            id SERIAL PRIMARY KEY,
+            recount_id INTEGER NOT NULL REFERENCES bc_recounts(id) ON DELETE CASCADE,
+            product_id INTEGER NOT NULL REFERENCES bc_products(id) ON DELETE RESTRICT,
+            name TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            volume DOUBLE PRECISION,
+            price NUMERIC(12,2),
+            expected_base DOUBLE PRECISION NOT NULL DEFAULT 0,
+            actual_base DOUBLE PRECISION,
+            variance_base DOUBLE PRECISION,
+            UNIQUE (recount_id, product_id)
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_recount_items_recount "
+        "ON bc_recount_items(recount_id)")
+    conn.execute(
+        "ALTER TABLE bc_stock_moves ADD COLUMN IF NOT EXISTS recount_id INTEGER "
+        "REFERENCES bc_recounts(id) ON DELETE CASCADE")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_stock_moves_recount "
+        "ON bc_stock_moves(recount_id)")
     conn.execute(
         "INSERT INTO bc_settings (id, venue_name, venue_short, accent, default_lang) "
         "VALUES (1, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
