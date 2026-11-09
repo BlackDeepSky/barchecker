@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel
 
+from .. import ocr
 from ..auth import verify_bar_admin, verify_bar_user
 from ..config import BC_DATA_DIR
 from ..db import get_db
@@ -25,6 +26,7 @@ router = APIRouter(tags=["barchecker"])
 
 LANGS = ("ru", "en")
 MAX_LOGO_BYTES = 2 * 1024 * 1024
+MAX_SCAN_BYTES = 30 * 1024 * 1024
 
 
 class SettingsIn(BaseModel):
@@ -371,6 +373,113 @@ def _delivery_detail(conn, delivery_id: int) -> dict:
     data = _delivery_dict(row)
     data["lines"] = _delivery_lines(conn, delivery_id)
     return data
+
+
+# ------------------------------------------------------------------- сканы
+
+
+def _read_scan(file: UploadFile) -> bytes:
+    if not ocr.ocr_available():
+        raise HTTPException(
+            503, detail="Распознавание не настроено: добавьте TTN_OCR_API_KEY в app.env")
+    data = file.file.read()
+    if not data:
+        raise HTTPException(400, detail="Файл пустой")
+    if len(data) > MAX_SCAN_BYTES:
+        raise HTTPException(413, detail="Файл больше 30 МБ")
+    if not (data[:4] == b"%PDF" or data[:2] in (b"\xff\xd8", b"\x89P")):
+        raise HTTPException(400, detail="Нужен PDF или фото (JPG/PNG)")
+    return data
+
+
+def _match_score(raw_name: str, ocr_volume, product) -> float:
+    from rapidfuzz import fuzz
+    score = fuzz.token_set_ratio(
+        ocr.clean_name(raw_name), ocr.clean_name(product["name"]))
+    if ocr_volume and product["volume"]:
+        diff = abs(float(ocr_volume) - float(product["volume"])) / max(
+            float(ocr_volume), float(product["volume"]))
+        if diff <= 0.05:
+            score += 15
+        elif diff >= 0.2:
+            score -= 20
+    return max(0.0, min(100.0, score))
+
+
+def _match_products(conn, raw_name: str, volume=None, limit: int = 3) -> list:
+    products = conn.execute(
+        "SELECT * FROM bc_products WHERE is_semi=FALSE").fetchall()
+    scored = []
+    for product in products:
+        score = _match_score(raw_name, volume, product)
+        if score > 0:
+            scored.append((score, product))
+    scored.sort(key=lambda item: -item[0])
+    return [{
+        "product_id": product["id"],
+        "name": product["name"],
+        "volume": float(product["volume"]) if product["volume"] is not None else None,
+        "unit": product["unit"],
+        "score": round(score, 1),
+    } for score, product in scored[:limit]]
+
+
+@router.post("/admin/scan/ttn")
+def scan_ttn(file: UploadFile = File(...), _=Depends(verify_bar_user)):
+    """Скан ТТН → документы с позициями и подсказками продуктов. Без записи в БД."""
+    data = _read_scan(file)
+    try:
+        result = ocr.scan_ttn(data)
+    except ocr.TtnError as e:
+        raise HTTPException(422, detail=str(e))
+    with get_db() as conn:
+        documents = []
+        for doc in result["documents"]:
+            lines = []
+            for line in doc["lines"]:
+                candidates = _match_products(conn, line["raw_name"], line["volume"])
+                best = candidates[0] if candidates else None
+                matched = best if best and best["score"] >= 68 else None
+                lines.append({
+                    **line,
+                    "name": matched["name"] if matched else line["raw_name"],
+                    "product_id": matched["product_id"] if matched else None,
+                    "volume": matched["volume"] if matched else line["volume"],
+                    "unit": matched["unit"] if matched else line["unit"],
+                    "match_score": best["score"] if best else 0,
+                    "candidates": candidates,
+                })
+            documents.append({**doc, "lines": lines})
+    return {"documents": documents}
+
+
+@router.post("/admin/scan/receipt")
+def scan_receipt(file: UploadFile = File(...), _=Depends(verify_bar_user)):
+    """Фото чека → строки с подсказками продуктов. Без записи в БД."""
+    data = _read_scan(file)
+    try:
+        result = ocr.scan_receipt(data)
+    except ocr.TtnError as e:
+        raise HTTPException(422, detail=str(e))
+    with get_db() as conn:
+        lines = []
+        for line in result["lines"]:
+            volume, _unit = ocr.volume_from_name(line["raw_name"])
+            candidates = _match_products(conn, line["raw_name"], volume)
+            best = candidates[0] if candidates else None
+            matched = best if best and best["score"] >= 68 else None
+            lines.append({
+                **line,
+                "name": matched["name"] if matched else line["raw_name"],
+                "product_id": matched["product_id"] if matched else None,
+                "volume": matched["volume"] if matched else None,
+                "unit": matched["unit"] if matched else line["unit"],
+                "is_stock": bool(matched),
+                "category": "" if matched else "Прочее",
+                "match_score": best["score"] if best else 0,
+                "candidates": candidates,
+            })
+    return {**result, "lines": lines}
 
 
 # ------------------------------------------------------------------ склад

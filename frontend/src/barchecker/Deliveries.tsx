@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Plus, Save, Trash2, Truck, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileUp, Loader2, Plus, Save, Trash2, Truck, X } from 'lucide-react'
 import Modal from '../components/Modal'
 import {
   bcApi, type BcDelivery, type BcDeliveryIn, type BcProduct,
@@ -42,6 +42,11 @@ const shortDate = (iso: string) => {
   return y && m && d ? `${d}.${m}.${y}` : iso
 }
 
+const isoFromRu = (value: string) => {
+  const [d, m, y] = (value || '').split('.')
+  return d && m && y ? `${y}-${m}-${d}` : ''
+}
+
 /** «Ноябрь 2026» для заголовка колонки месяца. */
 const monthLabel = (key: string) => {
   const parsed = new Date(`${key}-01T00:00:00`)
@@ -66,6 +71,9 @@ export default function Deliveries({
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState<Draft | null>(null)
   const [detail, setDetail] = useState<BcDelivery | null>(null)
+  const [scanInfo, setScanInfo] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const scanInput = useRef<HTMLInputElement | null>(null)
 
   const showToast = (text: string) => {
     setToast(text)
@@ -104,7 +112,47 @@ export default function Deliveries({
 
   const openNew = () => {
     setError('')
+    setScanInfo('')
     setForm(newDraft())
+  }
+
+  const handleScan = async (file?: File | null) => {
+    if (!file) return
+    setScanning(true)
+    setError('')
+    try {
+      const result = await bcApi.scanTtn(file)
+      const doc = result.documents[0]
+      if (!doc || doc.lines.length === 0) {
+        setError('На скане не нашлось строк ТТН')
+        return
+      }
+      const priced = doc.lines.find((line) => line.price_net && line.price_gross)
+      const vat = priced && priced.price_net
+        ? Math.round((Number(priced.price_gross) / Number(priced.price_net) - 1) * 100)
+        : 20
+      setForm({
+        supplier: doc.supplier || '',
+        doc_no: doc.doc_number || '',
+        doc_date: isoFromRu(doc.doc_date) || today(),
+        vat_pct: String(vat),
+        note: '',
+        lines: doc.lines.map((line) => ({
+          product_id: line.product_id || 0,
+          qty: line.qty != null ? String(line.qty) : '1',
+          price_net: line.price_net != null ? String(line.price_net) : '',
+        })),
+      })
+      setScanInfo(
+        `Распознано строк: ${doc.lines.length}`
+        + (doc.supplier ? ` · ${doc.supplier}` : '')
+        + (result.documents.length > 1 ? ` · документ 1 из ${result.documents.length}` : ''),
+      )
+    } catch (e: any) {
+      setError(e.message || 'Не удалось распознать скан')
+    } finally {
+      setScanning(false)
+    }
   }
 
   const openDetail = async (id: number) => {
@@ -208,9 +256,22 @@ export default function Deliveries({
           <span className="bar-dot">·</span>
           <span>за месяц <b>{money(monthTotal, currency)}</b></span>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openNew}>
-          <Plus size={16} /> Приход
-        </button>
+        <div className="btn-group">
+          <button type="button" className="btn btn-secondary" disabled={scanning}
+                  onClick={() => scanInput.current?.click()}>
+            {scanning ? <Loader2 size={16} className="bar-spin" /> : <FileUp size={16} />}
+            {scanning ? 'Распознаю…' : 'Скан ТТН'}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={openNew}>
+            <Plus size={16} /> Приход
+          </button>
+        </div>
+        <input ref={scanInput} type="file" hidden
+               accept="application/pdf,image/jpeg,image/png,image/webp"
+               onChange={(e) => {
+                 void handleScan(e.target.files?.[0])
+                 e.currentTarget.value = ''
+               }} />
       </div>
 
       {rows.length === 0 ? (
@@ -254,7 +315,7 @@ export default function Deliveries({
       )}
 
       {form && (
-        <Modal title="Новый приход" onClose={() => setForm(null)} maxWidth={640}
+        <Modal title="Новый приход" onClose={() => { setForm(null); setScanInfo('') }} maxWidth={640}
                footer={<div className="btn-group bar-modal-actions">
                  <button className="btn btn-secondary" onClick={() => setForm(null)}>Отмена</button>
                  <button className="btn btn-primary" disabled={busy || !draftValid}
@@ -262,6 +323,7 @@ export default function Deliveries({
                    <Save size={16} /> {busy ? 'Сохраняю…' : 'Сохранить'}
                  </button>
                </div>}>
+          {scanInfo && <div className="bar-message bc-scan-info">{scanInfo}</div>}
           <div className="bar-form-grid">
             <label className="bar-field"><span>Поставщик</span>
               <input className="form-input" list="bc-suppliers" value={form.supplier}

@@ -6,3 +6,5 @@ psycopg2-binary==2.9.13
 python-multipart==0.0.32
 qrcode==8.2
 uvicorn[standard]==0.53.0
+pymupdf==1.28.2
+rapidfuzz==3.14.6

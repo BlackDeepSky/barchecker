@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ChevronLeft, ChevronRight, Plus, ShoppingBasket, Trash2, X,
+  ChevronLeft, ChevronRight, FileUp, Loader2, Plus, ShoppingBasket, Trash2, X,
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcProduct, type BcShopPurchase, type BcShopSummary } from './api'
@@ -48,6 +48,11 @@ const shortDate = (iso: string) => {
   return y && m && d ? `${d}.${m}.${y}` : iso
 }
 
+const isoFromRu = (value: string) => {
+  const [d, m, y] = (value || '').split('.')
+  return d && m && y ? `${y}-${m}-${d}` : ''
+}
+
 const weekLabel = (start: string, end: string) => {
   const a = new Date(`${start}T00:00:00`)
   const b = new Date(`${end}T00:00:00`)
@@ -75,6 +80,9 @@ export default function Shop({
   const [form, setForm] = useState<{
     date: string; store: string; note: string; lines: DraftLine[]
   } | null>(null)
+  const [scanInfo, setScanInfo] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const scanInput = useRef<HTMLInputElement | null>(null)
 
   const showToast = (text: string) => {
     setToast(text)
@@ -93,7 +101,44 @@ export default function Shop({
 
   const openNew = () => {
     setError('')
+    setScanInfo('')
     setForm({ date: isoToday(), store: '', note: '', lines: [emptyLine()] })
+  }
+
+  const handleScan = async (file?: File | null) => {
+    if (!file) return
+    setScanning(true)
+    setError('')
+    try {
+      const result = await bcApi.scanReceipt(file)
+      if (result.lines.length === 0) {
+        setError('На чеке не нашлось товарных строк')
+        return
+      }
+      setForm({
+        date: isoFromRu(result.date) || isoToday(),
+        store: result.store || '',
+        note: '',
+        lines: result.lines.map((line) => ({
+          kind: line.is_stock ? 'stock' : 'expense',
+          product_id: line.product_id || 0,
+          name: line.name,
+          qty: String(line.qty || 1),
+          unit: line.unit || 'шт',
+          price: String(line.price ?? ''),
+          category: line.category || 'Прочее',
+        })),
+      })
+      setScanInfo(
+        `Распознано строк: ${result.lines.length}`
+        + (result.store ? ` · ${result.store}` : '')
+        + (result.total != null ? ` · итого ${money(result.total, currency)}` : ''),
+      )
+    } catch (e: any) {
+      setError(e.message || 'Не удалось распознать чек')
+    } finally {
+      setScanning(false)
+    }
   }
 
   const patchLine = (index: number, patch: Partial<DraftLine>) => {
@@ -202,9 +247,22 @@ export default function Shop({
             <ChevronRight size={18} />
           </button>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openNew}>
-          <Plus size={16} /> Покупка
-        </button>
+        <div className="btn-group">
+          <button type="button" className="btn btn-secondary" disabled={scanning}
+                  onClick={() => scanInput.current?.click()}>
+            {scanning ? <Loader2 size={16} className="bar-spin" /> : <FileUp size={16} />}
+            {scanning ? 'Распознаю…' : 'Скан чека'}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={openNew}>
+            <Plus size={16} /> Покупка
+          </button>
+        </div>
+        <input ref={scanInput} type="file" hidden
+               accept="application/pdf,image/jpeg,image/png,image/webp"
+               onChange={(e) => {
+                 void handleScan(e.target.files?.[0])
+                 e.currentTarget.value = ''
+               }} />
       </div>
 
       <div className="bar-kpis bar-kpis-3">
@@ -272,7 +330,7 @@ export default function Shop({
       )}
 
       {form && (
-        <Modal title="Новая покупка" onClose={() => setForm(null)} maxWidth={660}
+        <Modal title="Новая покупка" onClose={() => { setForm(null); setScanInfo('') }} maxWidth={660}
                footer={<div className="btn-group bar-modal-actions">
                  <button className="btn btn-secondary" onClick={() => setForm(null)}>
                    Отмена
@@ -282,6 +340,7 @@ export default function Shop({
                    <Plus size={16} /> {busy ? 'Сохраняю…' : 'Сохранить'}
                  </button>
                </div>}>
+          {scanInfo && <div className="bar-message bc-scan-info">{scanInfo}</div>}
           <div className="bar-form-grid">
             <label className="bar-field"><span>Дата</span>
               <input className="form-input" type="date" value={form.date}

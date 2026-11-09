@@ -267,6 +267,58 @@ export interface BcShopSummary {
   purchases: BcShopPurchase[]
 }
 
+export interface BcScanCandidate {
+  product_id: number
+  name: string
+  volume: number | null
+  unit: string
+  score: number
+}
+
+export interface BcScanTtnLine {
+  raw_name: string
+  name: string
+  product_id: number | null
+  volume: number | null
+  unit: string
+  qty: number | null
+  price_net: number | null
+  price_gross: number | null
+  sum_net: number | null
+  match_score: number
+  candidates: BcScanCandidate[]
+}
+
+export interface BcScanTtnDocument {
+  doc_number: string
+  doc_date: string
+  supplier: string
+  lines: BcScanTtnLine[]
+  totals: { qty: number | null; sum_net: number | null; sum_gross: number | null }
+}
+
+export interface BcScanReceiptLine {
+  raw_name: string
+  name: string
+  product_id: number | null
+  volume: number | null
+  unit: string
+  qty: number
+  price: number
+  sum: number
+  is_stock: boolean
+  category: string
+  match_score: number
+  candidates: BcScanCandidate[]
+}
+
+export interface BcScanReceipt {
+  store: string
+  date: string
+  total: number | null
+  lines: BcScanReceiptLine[]
+}
+
 export interface BcShopIn {
   date: string
   store: string
@@ -450,6 +502,20 @@ export const bcApi = {
     }, true),
   deleteShop: (id: number) =>
     req<{ ok: boolean }>(`/api/bc/admin/shop/${id}`, { method: 'DELETE' }, true),
+  scanTtn: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return req<{ documents: BcScanTtnDocument[] }>('/api/bc/admin/scan/ttn', {
+      method: 'POST', body: form,
+    }, true)
+  },
+  scanReceipt: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return req<BcScanReceipt>('/api/bc/admin/scan/receipt', {
+      method: 'POST', body: form,
+    }, true)
+  },
   finance: (month: string) =>
     req<BcFinance>(`/api/bc/admin/finance?month=${month}`, {}, true),
   saveRevenue: (month: string, amount: number, note: string) =>
