@@ -15,7 +15,6 @@ import Semis from './Semis'
 import Home from './Home'
 import Stock, { type StockView } from './Stock'
 import { getRole } from '../auth'
-import type { DeliveryDraft } from './deliveryDraft'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
@@ -85,7 +84,6 @@ function recipeCost(rows: RecipeDraft[], products: BcProduct[]): number {
 export default function BarCheckerAdmin() {
   const [tab, setTab] = useState<Tab>('home')
   const [stockView, setStockView] = useState<StockView>('stock')
-  const [pendingDelivery, setPendingDelivery] = useState<{ draft: DeliveryDraft; info: string } | null>(null)
   const admin = getRole() === 'admin'
 
   const go = (next: 'products' | 'deliveries' | 'stock' | 'recount' | 'history') => {
@@ -386,8 +384,6 @@ export default function BarCheckerAdmin() {
                  setTab(next === 'stock' || next === 'supplies' ? 'stock' : 'recount')
                }}
                products={products}
-               pendingDelivery={pendingDelivery}
-               onDeliveryScanConsumed={() => setPendingDelivery(null)}
                onDeliverySaved={load} />
       )}
 
@@ -397,11 +393,7 @@ export default function BarCheckerAdmin() {
 
       {tab === 'prices' && admin && (
         <Prices currency={settings?.currency || 'BYN'}
-                onTtnScanned={(draft, info) => {
-                  setPendingDelivery({ draft, info })
-                  setStockView('supplies')
-                  setTab('stock')
-                }} />
+ />
       )}
 
       {tab === 'settings' && settings && admin && (

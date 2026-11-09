@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, ScanLine, Search, Tag, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Search, Tag, X } from 'lucide-react'
 import { bcApi, type BcPrice } from './api'
 import { plural, volumeText } from './columns'
-import { draftFromScan, type DeliveryDraft } from './deliveryDraft'
 import './barchecker.css'
 
 const money = (value: number | null | undefined, currency: string) =>
@@ -16,37 +15,10 @@ const shortDate = (iso: string) => {
 }
 
 /** Поставщики и цены: последняя закупка, предыдущая и изменение. */
-export default function Prices({
-  currency, onTtnScanned,
-}: {
-  currency: string
-  onTtnScanned: (draft: DeliveryDraft, info: string) => void
-}) {
+export default function Prices({ currency }: { currency: string }) {
   const [items, setItems] = useState<BcPrice[]>([])
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
-  const [scanning, setScanning] = useState(false)
-  const scanInput = useRef<HTMLInputElement | null>(null)
-
-  const handleScan = async (file?: File | null) => {
-    if (!file) return
-    setScanning(true)
-    setError('')
-    try {
-      const result = await bcApi.scanTtn(file)
-      const doc = result.documents[0]
-      if (!doc || doc.lines.length === 0) {
-        setError('На скане не нашлось строк ТТН')
-        return
-      }
-      const { draft, info } = draftFromScan(doc, result.documents.length)
-      onTtnScanned(draft, info)
-    } catch (e: any) {
-      setError(e.message || 'Не удалось распознать скан')
-    } finally {
-      setScanning(false)
-    }
-  }
 
   useEffect(() => {
     bcApi.prices()
@@ -78,17 +50,6 @@ export default function Prices({
         <div className="bar-menu-meta">
           <span><b>{withPrice}</b> из <b>{items.length}</b> с ценой</span>
         </div>
-        <button type="button" className="btn btn-primary" disabled={scanning}
-                onClick={() => scanInput.current?.click()}>
-          {scanning ? <Loader2 size={16} className="bar-spin" /> : <ScanLine size={16} />}
-          {scanning ? 'Распознаю…' : 'Скан ТТН'}
-        </button>
-        <input ref={scanInput} type="file" hidden
-               accept="application/pdf,image/jpeg,image/png,image/webp"
-               onChange={(e) => {
-                 void handleScan(e.target.files?.[0])
-                 e.currentTarget.value = ''
-               }} />
       </div>
 
       <div className="bar-search-row">

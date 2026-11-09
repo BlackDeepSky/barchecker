@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Plus, Save, Trash2, Truck, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileUp, Loader2, Plus, Save, Trash2, Truck, X } from 'lucide-react'
 import Modal from '../components/Modal'
 import {
   bcApi, type BcDelivery, type BcDeliveryIn, type BcProduct,
 } from './api'
 import { plural, volumeText } from './columns'
-import { newDeliveryDraft, type DeliveryDraft } from './deliveryDraft'
+import { draftFromScan, newDeliveryDraft, type DeliveryDraft } from './deliveryDraft'
 import './barchecker.css'
 
 type DraftLine = DeliveryDraft['lines'][number]
@@ -39,13 +39,11 @@ const monthLabel = (key: string) => {
 
 /** Приходы: журнал ТТН, из которого продукты получают цену, а склад — количество. */
 export default function Deliveries({
-  products, currency, onSaved, pendingScan, onScanConsumed,
+  products, currency, onSaved,
 }: {
   products: BcProduct[]
   currency: string
   onSaved: () => Promise<void> | void
-  pendingScan?: { draft: DeliveryDraft; info: string } | null
-  onScanConsumed?: () => void
 }) {
   const [rows, setRows] = useState<BcDelivery[]>([])
   const [suppliers, setSuppliers] = useState<string[]>([])
@@ -55,6 +53,8 @@ export default function Deliveries({
   const [form, setForm] = useState<DeliveryDraft | null>(null)
   const [detail, setDetail] = useState<BcDelivery | null>(null)
   const [scanInfo, setScanInfo] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const scanInput = useRef<HTMLInputElement | null>(null)
 
   const showToast = (text: string) => {
     setToast(text)
@@ -72,13 +72,6 @@ export default function Deliveries({
     }
   }
   useEffect(() => { void load() }, [])
-
-  useEffect(() => {
-    if (!pendingScan) return
-    setForm(pendingScan.draft)
-    setScanInfo(pendingScan.info)
-    onScanConsumed?.()
-  }, [pendingScan])
 
   const groups = useMemo(() => {
     const map = new Map<string, BcDelivery[]>()
@@ -102,6 +95,27 @@ export default function Deliveries({
     setError('')
     setScanInfo('')
     setForm(newDeliveryDraft())
+  }
+
+  const handleScan = async (file?: File | null) => {
+    if (!file) return
+    setScanning(true)
+    setError('')
+    try {
+      const result = await bcApi.scanTtn(file)
+      const doc = result.documents[0]
+      if (!doc || doc.lines.length === 0) {
+        setError('На скане не нашлось строк ТТН')
+        return
+      }
+      const { draft, info } = draftFromScan(doc, result.documents.length)
+      setForm(draft)
+      setScanInfo(info)
+    } catch (e: any) {
+      setError(e.message || 'Не удалось распознать скан')
+    } finally {
+      setScanning(false)
+    }
   }
 
   const openDetail = async (id: number) => {
@@ -205,9 +219,22 @@ export default function Deliveries({
           <span className="bar-dot">·</span>
           <span>за месяц <b>{money(monthTotal, currency)}</b></span>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openNew}>
-          <Plus size={16} /> Приход
-        </button>
+        <div className="btn-group">
+          <button type="button" className="btn btn-secondary" disabled={scanning}
+                  onClick={() => scanInput.current?.click()}>
+            {scanning ? <Loader2 size={16} className="bar-spin" /> : <FileUp size={16} />}
+            {scanning ? 'Распознаю…' : 'Скан ТТН'}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={openNew}>
+            <Plus size={16} /> Приход
+          </button>
+        </div>
+        <input ref={scanInput} type="file" hidden
+               accept="application/pdf,image/jpeg,image/png,image/webp"
+               onChange={(e) => {
+                 void handleScan(e.target.files?.[0])
+                 e.currentTarget.value = ''
+               }} />
       </div>
 
       {rows.length === 0 ? (

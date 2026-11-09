@@ -61,7 +61,6 @@ function varianceOf(draft: BcRecount, counts: Record<number, string>) {
 /** Склад: остатки, переучёт и история. Остаток — сумма движений, не поле в карточке. */
 export default function Stock({
   currency, admin, view, onView, products, onDeliverySaved,
-  pendingDelivery, onDeliveryScanConsumed,
 }: {
   currency: string
   admin: boolean
@@ -69,8 +68,6 @@ export default function Stock({
   onView: (view: StockView) => void
   products: BcProduct[]
   onDeliverySaved: () => Promise<void> | void
-  pendingDelivery?: { draft: import('./deliveryDraft').DeliveryDraft; info: string } | null
-  onDeliveryScanConsumed?: () => void
 }) {
   const [stock, setStock] = useState<BcStock | null>(null)
   const [recounts, setRecounts] = useState<BcRecount[]>([])
@@ -314,9 +311,7 @@ export default function Stock({
             <Truck size={15} /> Поставки
           </button>
         </div>
-        <Deliveries products={products} currency={currency} onSaved={onDeliverySaved}
-                     pendingScan={pendingDelivery}
-                     onScanConsumed={onDeliveryScanConsumed} />
+        <Deliveries products={products} currency={currency} onSaved={onDeliverySaved} />
       </main>
     )
   }
