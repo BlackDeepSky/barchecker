@@ -109,6 +109,19 @@ class RecountCompleteIn(BaseModel):
     note: str = ""
 
 
+class RevenueIn(BaseModel):
+    month: str
+    amount: float = 0
+    note: str = ""
+
+
+class ExpenseIn(BaseModel):
+    date: str
+    category: str = ""
+    amount: float = 0
+    note: str = ""
+
+
 def _clean(value, limit=200) -> str:
     return " ".join(str(value or "").split())[:limit]
 
@@ -203,6 +216,13 @@ def _parse_doc_date(value: str) -> date:
         return date.fromisoformat(str(value or "").strip())
     except ValueError:
         raise HTTPException(400, detail="Дата документа должна быть в формате ГГГГ-ММ-ДД")
+
+
+def _parse_month(value: str) -> date:
+    try:
+        return date.fromisoformat(f"{str(value or '').strip()}-01")
+    except ValueError:
+        raise HTTPException(400, detail="Месяц должен быть в формате ГГГГ-ММ")
 
 
 def _gross_price(net: float, vat_pct: float) -> float:
@@ -1327,6 +1347,98 @@ def delete_recount(recount_id: int, _=Depends(verify_bar_user)):
         if row["status"] != "draft":
             raise HTTPException(409, detail="Проведённый переучёт нельзя удалить")
         conn.execute("DELETE FROM bc_recounts WHERE id=%s", (recount_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ финансы
+
+
+@router.get("/admin/finance")
+def get_finance(month: str = Query(""), _=Depends(verify_bar_admin)):
+    start = _parse_month(month) if month else date.today().replace(day=1)
+    end = date(start.year + (1 if start.month == 12 else 0),
+              1 if start.month == 12 else start.month + 1, 1)
+    with get_db() as conn:
+        manual = conn.execute(
+            "SELECT * FROM bc_revenue WHERE month=%s", (start,)).fetchone()
+        recount_revenue = float(conn.execute(
+            "SELECT COALESCE(SUM(revenue), 0) AS total FROM bc_recounts "
+            "WHERE status='completed' AND counted_at >= %s AND counted_at < %s",
+            (start, end)).fetchone()["total"] or 0)
+        purchases = float(conn.execute(
+            "SELECT COALESCE(SUM(total_gross), 0) AS total FROM bc_deliveries "
+            "WHERE doc_date >= %s AND doc_date < %s",
+            (start, end)).fetchone()["total"] or 0)
+        rows = conn.execute(
+            "SELECT * FROM bc_expenses WHERE expense_date >= %s AND expense_date < %s "
+            "ORDER BY expense_date DESC, id DESC", (start, end)).fetchall()
+    expenses = [{
+        "id": row["id"],
+        "date": row["expense_date"].isoformat(),
+        "category": row["category"],
+        "amount": float(row["amount"] or 0),
+        "note": row["note"],
+    } for row in rows]
+    expenses_total = round(sum(item["amount"] for item in expenses), 2)
+    revenue = float(manual["amount"]) if manual is not None else recount_revenue
+    revenue = round(revenue, 2)
+    purchases = round(purchases, 2)
+    return {
+        "month": start.isoformat()[:7],
+        "revenue": revenue,
+        "revenue_source": "manual" if manual is not None else "recounts",
+        "revenue_note": manual["note"] if manual is not None else "",
+        "purchases": purchases,
+        "expenses": expenses,
+        "expenses_total": expenses_total,
+        "profit": round(revenue - purchases - expenses_total, 2),
+    }
+
+
+@router.put("/admin/finance/revenue")
+def save_revenue(data: RevenueIn, _=Depends(verify_bar_admin)):
+    start = _parse_month(data.month)
+    amount = round(float(data.amount or 0), 2)
+    if not math.isfinite(amount) or amount < 0:
+        raise HTTPException(400, detail="Выручка не может быть отрицательной")
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO bc_revenue (month, amount, note) VALUES (%s,%s,%s) "
+            "ON CONFLICT (month) DO UPDATE SET amount=EXCLUDED.amount, "
+            "note=EXCLUDED.note, updated_at=NOW()",
+            (start, amount, _clean(data.note, 300)))
+        conn.commit()
+    return {"ok": True}
+
+
+@router.post("/admin/expenses")
+def create_expense(data: ExpenseIn, _=Depends(verify_bar_admin)):
+    amount = round(float(data.amount or 0), 2)
+    if not math.isfinite(amount) or amount < 0:
+        raise HTTPException(400, detail="Сумма расхода не может быть отрицательной")
+    with get_db() as conn:
+        row = conn.execute(
+            "INSERT INTO bc_expenses (expense_date, category, amount, note) "
+            "VALUES (%s,%s,%s,%s) RETURNING *",
+            (_parse_doc_date(data.date), _clean(data.category, 80), amount,
+             _clean(data.note, 300))).fetchone()
+        conn.commit()
+    return {
+        "id": row["id"], "date": row["expense_date"].isoformat(),
+        "category": row["category"], "amount": float(row["amount"]),
+        "note": row["note"],
+    }
+
+
+@router.delete("/admin/expenses/{expense_id}")
+def delete_expense(expense_id: int, _=Depends(verify_bar_admin)):
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id FROM bc_expenses WHERE id=%s", (expense_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, detail="Расход не найден")
+        conn.execute("DELETE FROM bc_expenses WHERE id=%s", (expense_id,))
         conn.commit()
     return {"ok": True}
 

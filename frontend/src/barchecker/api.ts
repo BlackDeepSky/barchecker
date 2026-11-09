@@ -208,6 +208,25 @@ export interface BcOrder {
   items_count: number
 }
 
+export interface BcExpense {
+  id: number
+  date: string
+  category: string
+  amount: number
+  note: string
+}
+
+export interface BcFinance {
+  month: string
+  revenue: number
+  revenue_source: 'manual' | 'recounts'
+  revenue_note: string
+  purchases: number
+  expenses: BcExpense[]
+  expenses_total: number
+  profit: number
+}
+
 export interface BcRecount {
   id: number
   status: 'draft' | 'completed'
@@ -329,6 +348,18 @@ export const bcApi = {
     req<{ ok: boolean }>(`/api/bc/admin/deliveries/${id}`, { method: 'DELETE' }, true),
   stock: () => req<BcStock>('/api/bc/admin/stock', {}, true),
   home: () => req<BcHome>('/api/bc/admin/home', {}, true),
+  finance: (month: string) =>
+    req<BcFinance>(`/api/bc/admin/finance?month=${month}`, {}, true),
+  saveRevenue: (month: string, amount: number, note: string) =>
+    req<{ ok: boolean }>('/api/bc/admin/finance/revenue', {
+      method: 'PUT', body: JSON.stringify({ month, amount, note }),
+    }, true),
+  createExpense: (data: { date: string; category: string; amount: number; note: string }) =>
+    req<BcExpense>('/api/bc/admin/expenses', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  deleteExpense: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/expenses/${id}`, { method: 'DELETE' }, true),
   order: (coverDays = 7) =>
     req<BcOrder>(`/api/bc/admin/order?cover_days=${coverDays}`, {}, true),
   recounts: () => req<{ recounts: BcRecount[] }>('/api/bc/admin/recounts', {}, true),

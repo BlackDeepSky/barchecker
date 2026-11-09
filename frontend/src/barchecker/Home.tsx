@@ -118,10 +118,10 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
           <small>{num(data.stock.kg)} кг · {num(data.stock.pieces, 0)} шт</small>
         </div>
         <div className="bar-kpi">
-          <span>Закупки за неделю</span>
+          <span>Закупки</span>
           <b>{money(data.week_deliveries.total, currency)}</b>
           <small>
-            {data.week_deliveries.count}{' '}
+            за неделю · {data.week_deliveries.count}{' '}
             {plural(data.week_deliveries.count, ['приход', 'прихода', 'приходов'])}
           </small>
         </div>
@@ -201,8 +201,9 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
                   </span>
                 </div>
                 <div className="bar-home-row-side">
-                  {last.revenue != null && <b>{money(last.revenue, currency)}</b>}
-                  <span>выручка</span>
+                  {last.revenue != null
+                    ? <><b>{money(last.revenue, currency)}</b><span>выручка</span></>
+                    : <span>без выручки</span>}
                 </div>
               </button>
             </section>

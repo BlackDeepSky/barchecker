@@ -296,6 +296,30 @@ def _ensure_barchecker_tables(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_bc_recount_items_recount "
         "ON bc_recount_items(recount_id)")
+    # Финансы: выручка по месяцам и расходы. Выручка ручная, потому что кассы
+    # у продукта нет; если её не ввели — показываем сумму из переучётов.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_revenue (
+            id SERIAL PRIMARY KEY,
+            month DATE NOT NULL UNIQUE,
+            amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMP DEFAULT NOW()
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_expenses (
+            id SERIAL PRIMARY KEY,
+            expense_date DATE NOT NULL,
+            category TEXT NOT NULL DEFAULT '',
+            amount NUMERIC(12,2) NOT NULL CHECK (amount >= 0),
+            note TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMP DEFAULT NOW()
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_expenses_date "
+        "ON bc_expenses(expense_date DESC, id DESC)")
     conn.execute(
         "ALTER TABLE bc_stock_moves ADD COLUMN IF NOT EXISTS recount_id INTEGER "
         "REFERENCES bc_recounts(id) ON DELETE CASCADE")

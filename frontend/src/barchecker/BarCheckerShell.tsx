@@ -1,22 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, Home, LogOut, Moon, Settings, Sun, Truck, Warehouse, Wine,
+  Boxes, Eye, Home, LogOut, Moon, MoreHorizontal, Settings, Sun, Truck,
+  Wallet, Warehouse, Wine,
 } from 'lucide-react'
 import { clearSession, getRole } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'finance' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
   { id: 'home', label: 'Главная', icon: Home },
   { id: 'menu', label: 'Меню', icon: Wine },
-  { id: 'products', label: 'Продукты', icon: Boxes },
   { id: 'deliveries', label: 'Поставки', icon: Truck },
   { id: 'stock', label: 'Склад', icon: Warehouse },
-  { id: 'settings', label: 'Настройки', icon: Settings },
 ]
 
-/** Оболочка BarChecker: та же шапка/лента, что у bar.*, но свои разделы. */
+/** Оболочка BarChecker: та же шапка/лента/лист «Ещё», что у bar.*. */
 export default function BarCheckerShell({
   tab, onTab, children,
 }: {
@@ -28,8 +27,10 @@ export default function BarCheckerShell({
     name: 'BarChecker', short: 'BarChecker', logo: '', accent: '',
   })
   const [theme, setThemeState] = useState<Theme>(getEffectiveTheme())
+  const [sheetOpen, setSheetOpen] = useState(false)
   const admin = getRole() === 'admin'
-  const tabs = TABS.filter((item) => admin || item.id !== 'settings')
+  const sheetActive = tab === 'products' || tab === 'finance' || tab === 'settings'
+
   useEffect(() => {
     fetch('/api/bc/public/settings')
       .then((r) => r.json())
@@ -42,6 +43,18 @@ export default function BarCheckerShell({
       .catch(() => {})
   }, [])
 
+  useEffect(() => {
+    if (!sheetOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheetOpen(false) }
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [sheetOpen])
+
   const toggleTheme = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
@@ -51,6 +64,11 @@ export default function BarCheckerShell({
   const logout = () => {
     clearSession()
     window.location.reload()
+  }
+
+  const pick = (next: Tab) => {
+    onTab(next)
+    setSheetOpen(false)
   }
 
   return (
@@ -89,7 +107,7 @@ export default function BarCheckerShell({
       </header>
 
       <nav className="bar-tabs" aria-label="Разделы BarChecker">
-        {tabs.map(({ id, label, icon: Icon }) => (
+        {TABS.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button"
                   className={`bar-tab${tab === id ? ' active' : ''}`}
                   aria-current={tab === id ? 'page' : undefined}
@@ -98,9 +116,77 @@ export default function BarCheckerShell({
             <span>{label}</span>
           </button>
         ))}
+        <button type="button"
+                className={`bar-tab bar-tab-more${sheetActive ? ' active' : ''}`}
+                onClick={() => setSheetOpen(true)}
+                aria-expanded={sheetOpen}
+                aria-controls="bc-sheet">
+          <MoreHorizontal size={18} />
+          <span>Ещё</span>
+        </button>
       </nav>
 
       {children}
+
+      {sheetOpen && (
+        <>
+          <div className="bar-sheet-backdrop" onClick={() => setSheetOpen(false)} />
+          <div className="bar-sheet" id="bc-sheet" role="dialog" aria-modal="true"
+               aria-label="Ещё">
+            <div className="bar-sheet-handle" aria-hidden="true" />
+            <div className="bar-sheet-head">
+              {brand.logo
+                ? <img src={brand.logo} alt="" className="bar-sheet-mark" />
+                : (
+                  <span className="bar-sheet-mark bc-sheet-mark">
+                    {brand.name.slice(0, 1)}
+                  </span>
+                )}
+              <span className="bar-sheet-title">Ещё</span>
+            </div>
+
+            <div className="bar-sheet-group">Справочники</div>
+            <button type="button" className="bar-sheet-item"
+                    onClick={() => pick('products')}>
+              <Boxes size={19} />
+              <span className="bar-sheet-label">Продукты</span>
+              <span className="bar-sheet-hint">цены и поставщики</span>
+            </button>
+
+            {admin && (
+              <>
+                <div className="bar-sheet-group">Данные</div>
+                <button type="button" className="bar-sheet-item"
+                        onClick={() => pick('finance')}>
+                  <Wallet size={19} />
+                  <span className="bar-sheet-label">Финансы</span>
+                  <span className="bar-sheet-hint">выручка, расходы, прибыль</span>
+                </button>
+                <button type="button" className="bar-sheet-item"
+                        onClick={() => pick('settings')}>
+                  <Settings size={19} />
+                  <span className="bar-sheet-label">Настройки</span>
+                  <span className="bar-sheet-hint">название, логотип, цвет</span>
+                </button>
+              </>
+            )}
+
+            <div className="bar-sheet-group">Аккаунт</div>
+            <button type="button" className="bar-sheet-item" onClick={toggleTheme}>
+              {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+              <span className="bar-sheet-label">
+                {theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              </span>
+            </button>
+            <div className="bar-sheet-divider" aria-hidden="true" />
+            <button type="button" className="bar-sheet-item bar-sheet-danger"
+                    onClick={logout}>
+              <LogOut size={19} />
+              <span className="bar-sheet-label">Выйти</span>
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
