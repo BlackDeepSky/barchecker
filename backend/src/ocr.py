@@ -289,6 +289,14 @@ def volume_from_name(name: str):
     return value, "л"
 
 
+def clean_supplier(value, max_len=120):
+    """Поставщик без адреса: модель часто тащит в поле всю шапку документа."""
+    text = " ".join(str(value or "").split())
+    text = re.split(
+        r",\s*(?=\d{3,6}\b|г\.\s|ул\.\s|пр\.\s|д\.\s|комн\.\s)", text)[0]
+    return text.strip(" ,.;")[:max_len]
+
+
 def clean_name(n, max_len=90):
     n = n or ""
     n = re.sub(r"^\[\s*[\d\s]{6,}\]\s*", "", n)

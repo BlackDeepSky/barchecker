@@ -128,8 +128,11 @@ export default function Deliveries({
         return
       }
       const priced = doc.lines.find((line) => line.price_net && line.price_gross)
-      const vat = priced && priced.price_net
+      const derivedVat = priced && priced.price_net
         ? Math.round((Number(priced.price_gross) / Number(priced.price_net) - 1) * 100)
+        : null
+      const vat = derivedVat != null && derivedVat >= 0 && derivedVat <= 60
+        ? derivedVat
         : 20
       setForm({
         supplier: doc.supplier || '',

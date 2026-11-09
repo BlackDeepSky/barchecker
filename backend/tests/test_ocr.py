@@ -68,6 +68,12 @@ class OcrParsingTest(unittest.TestCase):
         self.assertEqual(len(merged["documents"]), 1)
         self.assertEqual(len(merged["documents"][0]["lines"]), 2)
 
+    def test_supplier_without_address(self):
+        self.assertEqual(
+            ocr.clean_supplier('ООО "Корпорация НОЯКС", 220030, г. Минск, ул. Октябрьская'),
+            'ООО "Корпорация НОЯКС"')
+        self.assertEqual(ocr.clean_supplier('ИП Иванов'), 'ИП Иванов')
+
     def test_json_from_markdown(self):
         parsed = ocr._json_from_text('```json\n{"lines": []}\n```')
         self.assertEqual(parsed, {"lines": []})

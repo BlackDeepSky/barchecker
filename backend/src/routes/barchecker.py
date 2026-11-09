@@ -449,7 +449,11 @@ def scan_ttn(file: UploadFile = File(...), _=Depends(verify_bar_user)):
                     "match_score": best["score"] if best else 0,
                     "candidates": candidates,
                 })
-            documents.append({**doc, "lines": lines})
+            documents.append({
+                **doc,
+                "supplier": ocr.clean_supplier(doc["supplier"]),
+                "lines": lines,
+            })
     return {"documents": documents}
 
 
