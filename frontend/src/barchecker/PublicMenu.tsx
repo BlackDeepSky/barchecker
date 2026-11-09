@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Globe, Moon, Printer, Sun } from 'lucide-react'
+import { Globe, Moon, Sun } from 'lucide-react'
 import { bcApi, type BcPublicMenu } from './api'
 import { plural, splitColumns } from './columns'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
@@ -73,10 +73,6 @@ export default function PublicMenu() {
                   aria-label="Сменить язык">
             <Globe size={17} /><span className="bc-lang-label">{lang === 'ru' ? 'EN' : 'RU'}</span>
           </button>
-          <button type="button" className="bar-action" onClick={() => window.print()}
-                  aria-label="Печать">
-            <Printer size={17} />
-          </button>
           <button type="button" className="bar-action" onClick={toggleTheme}
                   title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}>
             {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
@@ -89,8 +85,6 @@ export default function PublicMenu() {
           <span><b>{sections.length}</b> {lang === 'ru'
             ? plural(sections.length, ['раздел', 'раздела', 'разделов'])
             : sections.length === 1 ? 'section' : 'sections'}</span>
-          <span className="bar-dot">·</span>
-          <span>{lang === 'ru' ? 'нажмите «Печать» для A5' : 'print for A5'}</span>
         </div>
       </div>
 

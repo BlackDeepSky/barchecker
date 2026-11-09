@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, ClipboardList, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, ShoppingBasket,
+  Boxes, ClipboardList, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Printer, Settings,
+  ShoppingBasket,
   Sun, Tag,
   Wallet, Warehouse, Wine,
 } from 'lucide-react'
@@ -166,6 +167,12 @@ export default function BarCheckerShell({
               <span className="bar-sheet-label">Магазин</span>
               <span className="bar-sheet-hint">покупки и расходы</span>
             </button>
+            <a className="bar-sheet-item" href="#/menu?print=1" target="_blank"
+               rel="noreferrer" onClick={() => setSheetOpen(false)}>
+              <Printer size={19} />
+              <span className="bar-sheet-label">Печать меню</span>
+              <span className="bar-sheet-hint">A5 из браузера</span>
+            </a>
 
             {admin && (
               <>
