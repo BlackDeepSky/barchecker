@@ -259,12 +259,15 @@ def _delivery_detail(conn, delivery_id: int) -> dict:
 # ------------------------------------------------------------------ склад
 
 
-def _variance_value(unit: str, variance_base, price) -> float:
-    """Стоимость расхождения: для л/кг база в мл/г, для штук — уже штуки."""
+def _variance_value(unit: str, variance_base, price, volume) -> float:
+    """Стоимость расхождения. Цена продукта — за упаковку, не за литр."""
     if variance_base is None or price is None:
         return 0.0
-    factor = 1.0 if unit == "шт" else 1000.0
-    return round(float(variance_base) / factor * float(price), 2)
+    if unit == "шт":
+        return round(float(variance_base) * float(price), 2)
+    if not volume:
+        return 0.0
+    return round(float(variance_base) / (float(volume) * 1000) * float(price), 2)
 
 
 def _recount_row(conn, recount_id: int):
@@ -289,7 +292,7 @@ def _recount_items(conn, recount_id: int) -> list:
                                  if item["variance_base"] is not None else None)
         item["price"] = float(item["price"]) if item["price"] is not None else None
         item["variance_value"] = _variance_value(
-            item["unit"], item["variance_base"], item["price"])
+            item["unit"], item["variance_base"], item["price"], item["volume"])
         items.append(item)
     return items
 
@@ -372,8 +375,16 @@ def _stock_row(row) -> dict:
     data["stock_base"] = stock_base
     data["stock_display"] = round(
         stock_base if data["unit"] == "шт" else stock_base / 1000, 3)
-    data["stock_value"] = (round(data["stock_display"] * float(data["price"]), 2)
-                           if data["price"] is not None else 0.0)
+    if data["price"] is None:
+        data["stock_value"] = 0.0
+    elif data["unit"] == "шт":
+        data["stock_value"] = round(stock_base * float(data["price"]), 2)
+    elif data["volume"]:
+        # Цена в карточке — за упаковку (0,7 л), а остаток хранится в мл.
+        data["stock_value"] = round(
+            stock_base / (float(data["volume"]) * 1000) * float(data["price"]), 2)
+    else:
+        data["stock_value"] = 0.0
     return data
 
 
@@ -994,11 +1005,11 @@ def list_recounts(limit: int = Query(50, ge=1, le=200),
             "(SELECT COUNT(*) FROM bc_recount_items i WHERE i.recount_id=r.id "
             "  AND i.actual_base IS NOT NULL) AS counted, "
             "COALESCE((SELECT SUM(CASE WHEN i.variance_base < 0 "
-            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE 1000 END "
+            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE COALESCE(i.volume, 0) * 1000 END "
             "       * COALESCE(i.price, 0) ELSE 0 END) "
             "  FROM bc_recount_items i WHERE i.recount_id=r.id), 0) AS shortage_value, "
             "COALESCE((SELECT SUM(CASE WHEN i.variance_base > 0 "
-            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE 1000 END "
+            "  THEN i.variance_base / CASE WHEN i.unit='шт' THEN 1 ELSE COALESCE(i.volume, 0) * 1000 END "
             "       * COALESCE(i.price, 0) ELSE 0 END) "
             "  FROM bc_recount_items i WHERE i.recount_id=r.id), 0) AS surplus_value "
             "FROM bc_recounts r "

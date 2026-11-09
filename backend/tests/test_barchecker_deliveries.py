@@ -48,12 +48,13 @@ class DeliveryMathTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
 
     def test_variance_value_liters(self):
-        # Недостача 500 мл при цене 10 BYN/л — это 5 BYN.
-        self.assertEqual(_variance_value("л", -500, 10), -5.0)
-        self.assertEqual(_variance_value("кг", 250, 8), 2.0)
+        # Цена 10 BYN за упаковку 0,7 л: недостача 500 мл — это 7,14 BYN.
+        self.assertEqual(_variance_value("л", -500, 10, 0.7), -7.14)
+        self.assertEqual(_variance_value("кг", 250, 8, 1), 2.0)
+        self.assertEqual(_variance_value("л", -500, 10, None), 0.0)
 
     def test_variance_value_pieces(self):
-        self.assertEqual(_variance_value("шт", 3, 2), 6.0)
+        self.assertEqual(_variance_value("шт", 3, 2, None), 6.0)
 
     def test_stock_row_liters_and_pieces(self):
         liters = _stock_row({
@@ -61,7 +62,8 @@ class DeliveryMathTest(unittest.TestCase):
             "unit": "л", "price": 10, "supplier": "", "stock_base": 1400,
         })
         self.assertEqual(liters["stock_display"], 1.4)
-        self.assertEqual(liters["stock_value"], 14.0)
+        # 1,4 л = две упаковки по 0,7 л → 20 BYN.
+        self.assertEqual(liters["stock_value"], 20.0)
 
         pieces = _stock_row({
             "id": 2, "name": "Банка", "category": "Прочее", "volume": None,
