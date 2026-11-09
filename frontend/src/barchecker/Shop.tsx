@@ -4,6 +4,7 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcProduct, type BcShopPurchase, type BcShopSummary } from './api'
+import { plural } from './columns'
 import './barchecker.css'
 
 type DraftLine = {
@@ -276,7 +277,7 @@ export default function Shop({
         <div className="bar-kpi">
           <span>Магазин</span>
           <b>{money(data?.store_total, currency)}</b>
-          <small>{data?.purchases.length ?? 0} покупок</small>
+          <small>{data?.purchases.length ?? 0} {plural(data?.purchases.length ?? 0, ['покупка', 'покупки', 'покупок'])}</small>
         </div>
         <div className="bar-kpi">
           <span>Поставки</span>
