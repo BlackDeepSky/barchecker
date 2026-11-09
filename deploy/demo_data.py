@@ -212,7 +212,7 @@ def seed(env):
             if number == 1:
                 actual = current
             else:
-                usage = current * 0.1 if item["unit"] != "шт" else min(current, 1)
+                usage = current * 0.5 if item["unit"] != "шт" else min(current, 1)
                 actual = max(0, current - usage)
             payload.append({"product_id": item["product_id"],
                             "actual_base": round(actual, 3)})
