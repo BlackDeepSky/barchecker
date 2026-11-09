@@ -4,7 +4,6 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcProduct, type BcShopPurchase, type BcShopSummary } from './api'
-import { plural } from './columns'
 import './barchecker.css'
 
 type DraftLine = {
@@ -212,20 +211,17 @@ export default function Shop({
         <div className="bar-kpi">
           <span>Потрачено</span>
           <b>{money(data?.spent, currency)}</b>
-          <small>
-            магазин {money(data?.store_total, currency)}
-            {' · '}поставки {money(data?.supply_total, currency)}
-          </small>
+          <small>магазин + поставки</small>
         </div>
         <div className="bar-kpi">
-          <span>Покупок</span>
-          <b>{data?.purchases.length ?? 0}</b>
-          <small>в магазине</small>
+          <span>Магазин</span>
+          <b>{money(data?.store_total, currency)}</b>
+          <small>{data?.purchases.length ?? 0} покупок</small>
         </div>
         <div className="bar-kpi">
-          <span>Позиций</span>
-          <b>{data?.purchases.reduce((n, p) => n + p.items.length, 0) ?? 0}</b>
-          <small>в покупках</small>
+          <span>Поставки</span>
+          <b>{money(data?.supply_total, currency)}</b>
+          <small>за неделю</small>
         </div>
       </div>
 
@@ -364,13 +360,8 @@ export default function Shop({
             <div className="bar-form-calc">
               <span>Итого <b>{money(total, currency)}</b></span>
               <span>
-                {form.lines.filter((l) => l.kind === 'stock').length}{' '}
-                {plural(form.lines.filter((l) => l.kind === 'stock').length,
-                  ['складская', 'складские', 'складских'])}
-                {' · '}
-                {form.lines.filter((l) => l.kind === 'expense').length}{' '}
-                {plural(form.lines.filter((l) => l.kind === 'expense').length,
-                  ['расход', 'расхода', 'расходов'])}
+                склад: {form.lines.filter((l) => l.kind === 'stock').length}
+                {' · '}расход: {form.lines.filter((l) => l.kind === 'expense').length}
               </span>
             </div>
           </div>
