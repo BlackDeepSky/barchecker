@@ -8,18 +8,18 @@ import {
   type BcAdminMenu, type BcCategory, type BcItem, type BcProduct, type BcSettings,
 } from './api'
 import BarCheckerShell from './BarCheckerShell'
-import Deliveries from './Deliveries'
 import Finance from './Finance'
 import Prices from './Prices'
 import Shop from './Shop'
 import Semis from './Semis'
 import Home from './Home'
-import Stock from './Stock'
+import Stock, { type StockView } from './Stock'
 import { getRole } from '../auth'
+import type { DeliveryDraft } from './deliveryDraft'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
+type Tab = 'home' | 'recount' | 'menu' | 'products' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
 type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
@@ -62,7 +62,24 @@ function recipeCost(rows: RecipeDraft[], products: BcProduct[]): number {
 
 export default function BarCheckerAdmin() {
   const [tab, setTab] = useState<Tab>('home')
+  const [stockView, setStockView] = useState<StockView>('stock')
+  const [pendingDelivery, setPendingDelivery] = useState<{ draft: DeliveryDraft; info: string } | null>(null)
   const admin = getRole() === 'admin'
+
+  const go = (next: 'products' | 'deliveries' | 'stock' | 'recount' | 'history') => {
+    if (next === 'deliveries') {
+      setStockView('supplies')
+      setTab('stock')
+    } else if (next === 'history') {
+      setStockView('history')
+      setTab('recount')
+    } else if (next === 'stock' || next === 'recount') {
+      setStockView(next === 'recount' ? 'recount' : 'stock')
+      setTab(next === 'recount' ? 'recount' : 'stock')
+    } else {
+      setTab(next)
+    }
+  }
   const [data, setData] = useState<BcAdminMenu | null>(null)
   const [settings, setSettings] = useState<BcSettings | null>(null)
   const [error, setError] = useState('')
@@ -153,7 +170,11 @@ export default function BarCheckerAdmin() {
   const products = allProducts.filter((p) => !p.is_semi)
 
   return (
-    <BarCheckerShell tab={tab} onTab={(t) => setTab(t as Tab)}>
+    <BarCheckerShell tab={tab} onTab={(t) => {
+      if (t === 'stock') setStockView('stock')
+      if (t === 'recount') setStockView('recount')
+      setTab(t as Tab)
+    }}>
       {error && (
         <div className="bar-message bar-message-error bar-error-dismiss">
           <span>{error}</span>
@@ -165,7 +186,7 @@ export default function BarCheckerAdmin() {
       {toast && <div className="bar-toast">{toast}</div>}
 
       {tab === 'home' && (
-        <Home onGo={(next) => setTab(next)} />
+        <Home onGo={go} />
       )}
 
       {tab === 'menu' && data && (
@@ -322,11 +343,6 @@ export default function BarCheckerAdmin() {
         </main>
       )}
 
-      {tab === 'deliveries' && data && (
-        <Deliveries products={products} currency={settings?.currency || 'BYN'}
-                     onSaved={load} />
-      )}
-
       {tab === 'semis' && data && (
         <Semis products={allProducts} currency={settings?.currency || 'BYN'}
                onChanged={load} />
@@ -337,8 +353,17 @@ export default function BarCheckerAdmin() {
               onChanged={load} />
       )}
 
-      {tab === 'stock' && (
-        <Stock currency={settings?.currency || 'BYN'} admin={admin} />
+      {(tab === 'stock' || tab === 'recount') && (
+        <Stock currency={settings?.currency || 'BYN'} admin={admin}
+               view={stockView}
+               onView={(next) => {
+                 setStockView(next)
+                 setTab(next === 'stock' || next === 'supplies' ? 'stock' : 'recount')
+               }}
+               products={products}
+               pendingDelivery={pendingDelivery}
+               onDeliveryScanConsumed={() => setPendingDelivery(null)}
+               onDeliverySaved={load} />
       )}
 
       {tab === 'finance' && admin && (
@@ -346,7 +371,12 @@ export default function BarCheckerAdmin() {
       )}
 
       {tab === 'prices' && admin && (
-        <Prices currency={settings?.currency || 'BYN'} />
+        <Prices currency={settings?.currency || 'BYN'}
+                onTtnScanned={(draft, info) => {
+                  setPendingDelivery({ draft, info })
+                  setStockView('supplies')
+                  setTab('stock')
+                }} />
       )}
 
       {tab === 'settings' && settings && admin && (

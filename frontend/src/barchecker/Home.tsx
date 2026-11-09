@@ -37,7 +37,7 @@ function agoText(iso: string): string {
   return `${days} дн. назад`
 }
 
-type Tab = 'products' | 'deliveries' | 'stock'
+type Tab = 'products' | 'deliveries' | 'stock' | 'recount' | 'history'
 
 /** Главная: переучёт, остаток и последние поставки одним взглядом. */
 export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
@@ -100,7 +100,7 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
           <div className="bar-hero-meta">{hero.meta}</div>
         </div>
         <div className="bar-hero-actions">
-          <button type="button" className="btn btn-primary" onClick={() => onGo('stock')}>
+          <button type="button" className="btn btn-primary" onClick={() => onGo('recount')}>
             <ClipboardList size={16} /> {hero.action}
           </button>
         </div>
@@ -142,7 +142,7 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
               {data.attention.map((item) => (
                 <button type="button" className="bar-alert" key={item.kind + item.text}
                         onClick={() => onGo(
-                          item.kind === 'products' || item.kind === 'price' ? 'products' : 'stock')}>
+                          item.kind === 'products' || item.kind === 'price' ? 'products' : (item.kind === 'recount' || item.kind === 'draft' ? 'recount' : 'stock'))}>
                   <span className="bar-alert-dot" aria-hidden="true" />
                   <span>{item.text}</span>
                   <ChevronRight size={15} />
@@ -186,7 +186,7 @@ export default function Home({ onGo }: { onGo: (tab: Tab) => void }) {
             <section className="bar-home-card">
               <div className="bar-section-head">
                 <h2>Последний переучёт</h2>
-                <button type="button" className="bar-link" onClick={() => onGo('stock')}>
+                <button type="button" className="bar-link" onClick={() => onGo('history')}>
                   история →
                 </button>
               </div>

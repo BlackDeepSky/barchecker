@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, Check, ClipboardList, Copy, History, Printer, Save, Search, ShoppingCart, Trash2, Warehouse, X,
+  ArrowLeft, Check, ClipboardList, Copy, History, Printer, Save, Search, ShoppingCart, Trash2,
+  Truck, Warehouse, X,
 } from 'lucide-react'
 import Modal from '../components/Modal'
-import { bcApi, type BcOrder, type BcRecount, type BcRecountItem, type BcStock } from './api'
+import { bcApi, type BcOrder, type BcProduct, type BcRecount, type BcRecountItem, type BcStock } from './api'
+import Deliveries from './Deliveries'
 import { plural, volumeText } from './columns'
 import './barchecker.css'
 
-type Mode = 'stock' | 'recount' | 'history'
+export type StockView = 'stock' | 'supplies' | 'recount' | 'history'
 
 const num = (value: number | null | undefined, digits = 3) =>
   value == null ? '—' : value.toLocaleString('ru-RU', { maximumFractionDigits: digits })
@@ -57,8 +59,19 @@ function varianceOf(draft: BcRecount, counts: Record<number, string>) {
 }
 
 /** Склад: остатки, переучёт и история. Остаток — сумма движений, не поле в карточке. */
-export default function Stock({ currency, admin }: { currency: string; admin: boolean }) {
-  const [mode, setMode] = useState<Mode>('stock')
+export default function Stock({
+  currency, admin, view, onView, products, onDeliverySaved,
+  pendingDelivery, onDeliveryScanConsumed,
+}: {
+  currency: string
+  admin: boolean
+  view: StockView
+  onView: (view: StockView) => void
+  products: BcProduct[]
+  onDeliverySaved: () => Promise<void> | void
+  pendingDelivery?: { draft: import('./deliveryDraft').DeliveryDraft; info: string } | null
+  onDeliveryScanConsumed?: () => void
+}) {
   const [stock, setStock] = useState<BcStock | null>(null)
   const [recounts, setRecounts] = useState<BcRecount[]>([])
   const [draft, setDraft] = useState<BcRecount | null>(null)
@@ -114,7 +127,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
       setCounts(Object.fromEntries((data.items || []).map((item) => [
         item.product_id, inputValue(item.actual_base, item.unit),
       ])))
-      setMode('recount')
+      onView('recount')
       setQuery('')
       setError('')
     } catch (e: any) {
@@ -132,7 +145,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
       setCounts(Object.fromEntries((data.items || []).map((item) => [
         item.product_id, inputValue(item.actual_base, item.unit),
       ])))
-      setMode('recount')
+      onView('recount')
     } catch (e: any) {
       setError(e.message || 'Не удалось открыть переучёт')
     } finally {
@@ -174,7 +187,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
       setCounts({})
       setRevenue('')
       setNote('')
-      setMode('stock')
+      onView('stock')
       await load()
       showToast('Переучёт проведён')
     } catch (e: any) {
@@ -263,7 +276,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
       await bcApi.deleteRecount(draft.id)
       setDraft(null)
       setCounts({})
-      setMode('stock')
+      onView('stock')
       await load()
       showToast('Черновик удалён')
     } catch (e: any) {
@@ -290,7 +303,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
   }
 
   return (
-    <main className={mode === 'recount' ? 'bc-recount-page' : undefined}>
+    <main className={view === 'recount' ? 'bc-recount-page' : undefined}>
       {error && (
         <div className="bar-message bar-message-error bar-error-dismiss">
           <span>{error}</span>
@@ -301,11 +314,11 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
       )}
       {toast && <div className="bar-toast">{toast}</div>}
 
-      {mode === 'recount' && draft ? (
+      {view === 'recount' && draft ? (
         <>
           <div className="bar-menu-controls">
             <button type="button" className="bar-link bc-back-link"
-                    onClick={() => setMode('stock')}>
+                    onClick={() => onView('stock')}>
               <ArrowLeft size={15} /> Склад
             </button>
             <div className="bar-menu-meta">
@@ -377,7 +390,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
         <>
           <div className="bar-menu-controls">
             <div className="bar-menu-meta">
-              {mode === 'history'
+              {view === 'history' || view === 'recount'
                 ? <span><b>{completed.length}</b> {plural(completed.length, ['переучёт', 'переучёта', 'переучётов'])}</span>
                 : (
                   <span>
@@ -386,7 +399,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
                   </span>
                 )}
             </div>
-            {mode === 'stock' && (
+            {view === 'stock' && (
               <div className="btn-group">
                 {admin && (
                   <button type="button" className="btn btn-secondary" disabled={busy}
@@ -403,20 +416,35 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
             )}
           </div>
 
-          <div className="bar-segments" role="tablist" aria-label="Склад">
-            <button type="button" role="tab" aria-selected={mode === 'stock'}
-                    className={`bar-segment${mode === 'stock' ? ' active' : ''}`}
-                    onClick={() => setMode('stock')}>
-              <Warehouse size={15} /> Остатки
-            </button>
-            <button type="button" role="tab" aria-selected={mode === 'history'}
-                    className={`bar-segment${mode === 'history' ? ' active' : ''}`}
-                    onClick={() => setMode('history')}>
-              <History size={15} /> История
-            </button>
-          </div>
+          {view === 'history' || view === 'recount' ? (
+            <div className="bar-segments" role="tablist" aria-label="Переучёт">
+              <button type="button" role="tab" aria-selected={view === 'recount'}
+                      className={`bar-segment${view === 'recount' ? ' active' : ''}`}
+                      onClick={() => onView('recount')}>
+                <ClipboardList size={15} /> Считать
+              </button>
+              <button type="button" role="tab" aria-selected={view === 'history'}
+                      className={`bar-segment${view === 'history' ? ' active' : ''}`}
+                      onClick={() => onView('history')}>
+                <History size={15} /> История
+              </button>
+            </div>
+          ) : (
+            <div className="bar-segments" role="tablist" aria-label="Склад">
+              <button type="button" role="tab" aria-selected={view === 'stock'}
+                      className={`bar-segment${view === 'stock' ? ' active' : ''}`}
+                      onClick={() => onView('stock')}>
+                <Warehouse size={15} /> Остатки
+              </button>
+              <button type="button" role="tab" aria-selected={false}
+                      className="bar-segment"
+                      onClick={() => onView('supplies')}>
+                <Truck size={15} /> Поставки
+              </button>
+            </div>
+          )}
 
-          {draftFromHistory && mode === 'stock' && (
+          {draftFromHistory && view === 'stock' && (
             <button type="button" className="bar-message bc-draft-banner"
                     onClick={() => void continueDraft(draftFromHistory.id)}>
               <ClipboardList size={17} />
@@ -428,7 +456,19 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
             </button>
           )}
 
-          {mode === 'stock' && (
+          {view === 'recount' && !draft && (
+            <div className="bar-empty">
+              <ClipboardList size={26} />
+              <div>Переучёт не начат</div>
+              <p>Ожидаемое количество зафиксируется на момент старта.</p>
+              <button type="button" className="btn btn-primary" disabled={busy}
+                      onClick={() => void startRecount()}>
+                <ClipboardList size={16} /> Начать переучёт
+              </button>
+            </div>
+          )}
+
+          {view === 'stock' && (
             <>
               <div className="bar-kpis bar-kpis-3">
                 <div className="bar-kpi">
@@ -502,7 +542,7 @@ export default function Stock({ currency, admin }: { currency: string; admin: bo
             </>
           )}
 
-          {mode === 'history' && (
+          {view === 'history' && (
             completed.length === 0 ? (
               <div className="bar-empty">
                 <History size={26} />

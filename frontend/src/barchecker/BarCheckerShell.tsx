@@ -1,18 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, ShoppingBasket,
+  Boxes, ClipboardList, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, ShoppingBasket,
   Sun, Tag,
-  Truck, Wallet, Warehouse, Wine,
+  Wallet, Warehouse, Wine,
 } from 'lucide-react'
 import { clearSession, getRole } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
+type Tab = 'home' | 'recount' | 'menu' | 'products' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
   { id: 'home', label: 'Главная', icon: Home },
+  { id: 'recount', label: 'Переучёт', icon: ClipboardList },
   { id: 'menu', label: 'Меню', icon: Wine },
-  { id: 'deliveries', label: 'Поставки', icon: Truck },
   { id: 'stock', label: 'Склад', icon: Warehouse },
 ]
 
