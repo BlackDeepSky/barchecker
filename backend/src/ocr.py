@@ -132,22 +132,52 @@ def _normalize_photo(data: bytes, max_width: int = 1900) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _post_anthropic(payload: dict, token: str) -> dict:
+def _post_ocr(prompt: str, jpeg_b64: str, token: str, max_tokens: int) -> dict:
+    """Один запрос к vision-модели. Поддерживает OpenAI- и Anthropic-формат."""
     if not TTN_OCR_API_KEY:
         raise TtnError(
             "Не задан ключ распознавания (TTN_OCR_API_KEY) — добавьте его в app.env")
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        TTN_OCR_URL, data=body, method="POST",
-        headers={
+    if "/anthropic/" in TTN_OCR_URL:
+        payload = {
+            "model": TTN_OCR_MODEL,
+            "max_tokens": max_tokens,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image",
+                     "source": {"type": "base64", "media_type": "image/jpeg",
+                                "data": jpeg_b64}},
+                    {"type": "text", "text": prompt},
+                ],
+            }],
+        }
+        headers = {
             "Content-Type": "application/json",
             "x-api-key": TTN_OCR_API_KEY,
             "Authorization": f"Bearer {TTN_OCR_API_KEY}",
             "anthropic-version": "2023-06-01",
-            "x-opencode-session": _session_id(token),
-            "User-Agent": "barchecker/0.1 (ocr)",
-        },
-    )
+        }
+    else:
+        payload = {
+            "model": TTN_OCR_MODEL,
+            "max_tokens": max_tokens,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url",
+                     "image_url": {"url": f"data:image/jpeg;base64,{jpeg_b64}"}},
+                ],
+            }],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {TTN_OCR_API_KEY}",
+        }
+    headers["x-opencode-session"] = _session_id(token)
+    headers["User-Agent"] = "barchecker/0.1 (ocr)"
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(TTN_OCR_URL, data=body, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TTN_OCR_TIMEOUT) as resp:
             return json.loads(resp.read())
@@ -159,11 +189,23 @@ def _post_anthropic(payload: dict, token: str) -> dict:
             ) from e
         if e.code == 401:
             raise TtnError("Ключ распознавания не принят (401) — проверьте TTN_OCR_API_KEY") from e
+        if e.code == 402:
+            raise TtnError("Закончились средства на распознавание (402)") from e
         raise TtnError(f"Сервис распознавания ответил {e.code}: {raw}") from e
     except urllib.error.URLError as e:
         raise TtnError(f"Сервис распознавания недоступен: {e.reason}") from e
     except ValueError as e:
         raise TtnError("Сервис распознавания вернул не JSON") from e
+
+
+def _response_text(response: dict) -> str:
+    if "choices" in response:
+        message = (response.get("choices") or [{}])[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        return "".join(part.get("text", "") for part in content or [])
+    return "".join(part.get("text", "") for part in response.get("content", []))
 
 
 def _json_from_text(text: str) -> dict:
@@ -387,25 +429,12 @@ def merge_documents(page_results: list) -> dict:
 
 
 def ocr_page(jpeg_b64: str, token: str, page_no: int, pages_total: int) -> dict:
-    payload = {
-        "model": TTN_OCR_MODEL,
-        "max_tokens": 4000,
-        "messages": [{
-            "role": "user",
-            "content": [
-                {"type": "image",
-                 "source": {"type": "base64", "media_type": "image/jpeg",
-                            "data": jpeg_b64}},
-                {"type": "text", "text": OCR_PROMPT},
-            ],
-        }],
-    }
     last = None
     for _attempt in (1, 2):
         try:
-            data = _post_anthropic(payload, token)
-            text = "".join(part.get("text", "") for part in data.get("content", []))
-            return normalize_page(_json_from_text(text), page_no, pages_total)
+            data = _post_ocr(OCR_PROMPT, jpeg_b64, token, 4000)
+            return normalize_page(
+                _json_from_text(_response_text(data)), page_no, pages_total)
         except TtnError as e:
             last = e
     raise TtnError(f"Страница {page_no}: {last}")
@@ -427,26 +456,12 @@ def scan_receipt(data: bytes) -> dict:
     store, date_text, total = "", "", None
     raw_lines = []
     for index, jpeg in enumerate(pages, start=1):
-        payload = {
-            "model": TTN_OCR_MODEL,
-            "max_tokens": 3000,
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "image",
-                     "source": {"type": "base64", "media_type": "image/jpeg",
-                                "data": jpeg}},
-                    {"type": "text", "text": RECEIPT_PROMPT},
-                ],
-            }],
-        }
         parsed = None
         last_error = None
         for _attempt in (1, 2):
             try:
-                response = _post_anthropic(payload, f"receipt-{index}")
-                text = "".join(p.get("text", "") for p in response.get("content", []))
-                parsed = _json_from_text(text)
+                response = _post_ocr(RECEIPT_PROMPT, jpeg, f"receipt-{index}", 3000)
+                parsed = _json_from_text(_response_text(response))
                 break
             except TtnError as e:
                 last_error = e

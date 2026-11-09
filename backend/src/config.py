@@ -28,9 +28,11 @@ BC_DATA_DIR = os.getenv("BC_DATA_DIR", "/var/www/barchecker-data")
 FRONTEND_DIST = os.getenv("FRONTEND_DIST", "").strip()
 
 # --- Распознавание сканов (ТТН и чеки) -------------------------------------
+# Anthropic-совместимый endpoint Go сейчас отдаёт 403 «Endpoint is unavailable»
+# для Claude, а OpenAI-совместимый GLM-5.3-Flash работает и понимает картинки.
 TTN_OCR_URL = os.getenv(
-    "TTN_OCR_URL", "https://opencode.ai/inference/go/anthropic/v1/messages")
-TTN_OCR_MODEL = os.getenv("TTN_OCR_MODEL", "claude-haiku-5-5")
+    "TTN_OCR_URL", "https://opencode.ai/inference/go/openai/v1/chat/completions")
+TTN_OCR_MODEL = os.getenv("TTN_OCR_MODEL", "glm-5.3-flash")
 TTN_OCR_API_KEY = os.getenv("TTN_OCR_API_KEY", "").strip()
 TTN_OCR_TIMEOUT = int(os.getenv("TTN_OCR_TIMEOUT", "120"))
 TTN_OCR_DPI = int(os.getenv("TTN_OCR_DPI", "120"))
