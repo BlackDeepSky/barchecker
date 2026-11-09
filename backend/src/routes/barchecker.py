@@ -109,6 +109,22 @@ class RecountCompleteIn(BaseModel):
     note: str = ""
 
 
+class SemiLineIn(BaseModel):
+    component_id: int
+    qty: float
+
+
+class SemiIn(BaseModel):
+    name: str = ""
+    volume: float | None = None
+    unit: str = "л"
+    lines: list[SemiLineIn] = []
+
+
+class SemiRecipeIn(BaseModel):
+    lines: list[SemiLineIn] = []
+
+
 class RevenueIn(BaseModel):
     month: str
     amount: float = 0
@@ -200,6 +216,69 @@ def _recipe(conn, item_id: int) -> list:
             "cost": round(cost, 3),
         })
     return out
+
+
+def _semi_lines(conn, semi_id: int) -> list:
+    rows = conn.execute(
+        "SELECT l.*, p.name, p.unit, p.volume, p.price, p.is_semi "
+        "FROM bc_semi_lines l JOIN bc_products p ON p.id = l.component_id "
+        "WHERE l.semi_id=%s ORDER BY l.sort, l.id", (semi_id,)).fetchall()
+    out = []
+    for row in rows:
+        qty = float(row["qty"] or 0)
+        line = dict(row)
+        line["qty"] = qty
+        line["price"] = float(line["price"]) if line["price"] is not None else None
+        line["cost"] = _line_cost(line, qty)
+        out.append(line)
+    return out
+
+
+def _semi_cost(conn, semi_id: int, stack: set[int] | None = None) -> tuple[float, bool]:
+    """Стоимость партии полуфабриката и признак «все компоненты с ценой»."""
+    stack = stack or set()
+    if semi_id in stack:
+        raise HTTPException(400, detail="Полуфабрикат не может содержать себя")
+    stack = stack | {semi_id}
+    total = 0.0
+    complete = True
+    for line in _semi_lines(conn, semi_id):
+        if line["is_semi"]:
+            price, nested_complete = _semi_cost(conn, line["component_id"], stack)
+            complete = complete and nested_complete
+        else:
+            price = line["price"]
+        if price is None:
+            complete = False
+            continue
+        total += _line_cost({**line, "price": price}, line["qty"])
+    return round(total, 2), complete
+
+
+def _recompute_semis(conn) -> None:
+    rows = conn.execute(
+        "SELECT id FROM bc_products WHERE is_semi ORDER BY id").fetchall()
+    for row in rows:
+        cost, complete = _semi_cost(conn, row["id"])
+        conn.execute(
+            "UPDATE bc_products SET price=%s WHERE id=%s",
+            (cost if complete else None, row["id"]))
+
+
+def _semi_dict(conn, row) -> dict:
+    data = _product_dict(row)
+    lines = _semi_lines(conn, row["id"])
+    data["lines"] = lines
+    data["cost"] = float(data["price"]) if data["price"] is not None else None
+    return data
+
+
+def _semi_product(conn, semi_id: int):
+    row = conn.execute(
+        "SELECT * FROM bc_products WHERE id=%s AND is_semi", (semi_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Полуфабрикат не найден")
+    return row
 
 
 def _product_dict(row) -> dict:
@@ -775,7 +854,8 @@ def _product_fields(data: ProductIn):
 def list_products(_=Depends(verify_bar_user)):
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT * FROM bc_products ORDER BY category, name, volume").fetchall()
+            "SELECT * FROM bc_products WHERE is_semi=FALSE "
+            "ORDER BY category, name, volume").fetchall()
     return {"products": [_product_dict(r) for r in rows]}
 
 
@@ -796,6 +876,8 @@ def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user))
     fields = _product_fields(data)
     with get_db() as conn:
         old = _product(conn, product_id)
+        if old["is_semi"]:
+            raise HTTPException(400, detail="Это полуфабрикат — правьте его в разделе «Полуфабрикаты»")
         # Объём и единица — часть формулы остатка. После первого прихода или
         # переучёта их смена превратила бы 1400 мл в 1400 штук.
         if (fields[3] != old["unit"]
@@ -817,6 +899,7 @@ def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user))
             "UPDATE bc_products SET name=%s, category=%s, volume=%s, unit=%s, "
             "price=%s, supplier=%s, purchase_group=%s WHERE id=%s RETURNING *",
             (*fields, product_id)).fetchone()
+        _recompute_semis(conn)
         conn.commit()
     return _product_dict(row)
 
@@ -824,7 +907,9 @@ def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user))
 @router.delete("/admin/products/{product_id}")
 def delete_product(product_id: int, _=Depends(verify_bar_user)):
     with get_db() as conn:
-        _product(conn, product_id)
+        product = _product(conn, product_id)
+        if product["is_semi"]:
+            raise HTTPException(409, detail="Полуфабрикат удаляется в своём разделе")
         used = conn.execute(
             "SELECT COUNT(*) AS n FROM bc_recipe_lines WHERE product_id=%s",
             (product_id,)).fetchone()["n"]
@@ -843,6 +928,12 @@ def delete_product(product_id: int, _=Depends(verify_bar_user)):
         if counted:
             raise HTTPException(
                 409, detail="Продукт есть в переучёте — удалите черновик или оставьте историю")
+        semi_used = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_semi_lines WHERE component_id=%s",
+            (product_id,)).fetchone()["n"]
+        if semi_used:
+            raise HTTPException(
+                409, detail="Продукт входит в полуфабрикат — сначала уберите его оттуда")
         moved = conn.execute(
             "SELECT COUNT(*) AS n FROM bc_stock_moves WHERE product_id=%s",
             (product_id,)).fetchone()["n"]
@@ -850,6 +941,107 @@ def delete_product(product_id: int, _=Depends(verify_bar_user)):
             raise HTTPException(
                 409, detail="У продукта есть движения склада — удалить нельзя")
         conn.execute("DELETE FROM bc_products WHERE id=%s", (product_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ полуфабрикаты
+
+
+def _replace_semi_lines(conn, semi_id: int, lines) -> None:
+    conn.execute("DELETE FROM bc_semi_lines WHERE semi_id=%s", (semi_id,))
+    for sort, line in enumerate(lines):
+        qty = round(float(line.qty or 0), 3)
+        if qty <= 0:
+            raise HTTPException(400, detail="Количество компонента должно быть больше нуля")
+        if line.component_id == semi_id:
+            raise HTTPException(400, detail="Полуфабрикат не может содержать себя")
+        _product(conn, line.component_id)
+        conn.execute(
+            "INSERT INTO bc_semi_lines (semi_id, component_id, qty, sort) "
+            "VALUES (%s,%s,%s,%s)",
+            (semi_id, line.component_id, qty, sort))
+
+
+def _semi_fields(data: SemiIn):
+    name = _clean(data.name, 160)
+    if not name:
+        raise HTTPException(400, detail="Укажите название полуфабриката")
+    unit = data.unit if data.unit in ("л", "кг") else "л"
+    volume = data.volume
+    if not volume or volume <= 0:
+        raise HTTPException(400, detail="Укажите объём партии")
+    return name, float(volume), unit
+
+
+@router.get("/admin/semis")
+def list_semis(_=Depends(verify_bar_user)):
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bc_products WHERE is_semi ORDER BY name").fetchall()
+        return {"semis": [_semi_dict(conn, row) for row in rows]}
+
+
+@router.post("/admin/semis")
+def create_semi(data: SemiIn, _=Depends(verify_bar_user)):
+    name, volume, unit = _semi_fields(data)
+    if not data.lines:
+        raise HTTPException(400, detail="Добавьте компоненты")
+    with get_db() as conn:
+        row = conn.execute(
+            "INSERT INTO bc_products (name, category, volume, unit, price, supplier, "
+            "purchase_group, is_semi) VALUES (%s,'',%s,%s,NULL,'','',TRUE) RETURNING *",
+            (name, volume, unit)).fetchone()
+        _replace_semi_lines(conn, row["id"], data.lines)
+        _recompute_semis(conn)
+        conn.commit()
+        return _semi_dict(conn, _semi_product(conn, row["id"]))
+
+
+@router.put("/admin/semis/{semi_id}")
+def update_semi(semi_id: int, data: SemiIn, _=Depends(verify_bar_user)):
+    name, volume, unit = _semi_fields(data)
+    with get_db() as conn:
+        _semi_product(conn, semi_id)
+        conn.execute(
+            "UPDATE bc_products SET name=%s, volume=%s, unit=%s WHERE id=%s",
+            (name, volume, unit, semi_id))
+        if data.lines:
+            _replace_semi_lines(conn, semi_id, data.lines)
+        _recompute_semis(conn)
+        conn.commit()
+        return _semi_dict(conn, _semi_product(conn, semi_id))
+
+
+@router.put("/admin/semis/{semi_id}/recipe")
+def save_semi_recipe(semi_id: int, data: SemiRecipeIn,
+                     _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _semi_product(conn, semi_id)
+        _replace_semi_lines(conn, semi_id, data.lines)
+        _recompute_semis(conn)
+        conn.commit()
+        return _semi_dict(conn, _semi_product(conn, semi_id))
+
+
+@router.delete("/admin/semis/{semi_id}")
+def delete_semi(semi_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        _semi_product(conn, semi_id)
+        used = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_recipe_lines WHERE product_id=%s",
+            (semi_id,)).fetchone()["n"]
+        if used:
+            raise HTTPException(
+                409, detail="Полуфабрикат используется в меню — сначала уберите его оттуда")
+        nested = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_semi_lines WHERE component_id=%s",
+            (semi_id,)).fetchone()["n"]
+        if nested:
+            raise HTTPException(
+                409, detail="Полуфабрикат входит в другой полуфабрикат — сначала уберите его")
+        conn.execute("DELETE FROM bc_products WHERE id=%s", (semi_id,))
+        _recompute_semis(conn)
         conn.commit()
     return {"ok": True}
 
@@ -919,6 +1111,9 @@ def create_delivery(data: DeliveryIn, _=Depends(verify_bar_user)):
                 raise HTTPException(
                     400, detail=f"Строка {index}: цена не может быть отрицательной")
             product = _product(conn, line.product_id)
+            if product["is_semi"]:
+                raise HTTPException(
+                    400, detail=f"«{product['name']}» — полуфабрикат, его не приходуют")
             unit = product["unit"]
             volume = product["volume"]
             if unit != "шт" and not volume:
@@ -965,6 +1160,7 @@ def create_delivery(data: DeliveryIn, _=Depends(verify_bar_user)):
             conn.execute(
                 "UPDATE bc_products SET price=%s, supplier=%s WHERE id=%s",
                 (item["price_net"], supplier, item["product_id"]))
+        _recompute_semis(conn)
         data_out = _delivery_detail(conn, delivery_id)
         conn.commit()
     return data_out
@@ -1008,6 +1204,7 @@ def delete_delivery(delivery_id: int, _=Depends(verify_bar_user)):
                 # действует. Пустая честнее старой: себестоимость не врёт.
                 conn.execute(
                     "UPDATE bc_products SET price=NULL WHERE id=%s", (product_id,))
+        _recompute_semis(conn)
         conn.commit()
     return {"ok": True}
 
@@ -1020,6 +1217,7 @@ def _stock_payload(conn) -> dict:
         "SELECT p.*, COALESCE(SUM(m.qty_base), 0) AS stock_base "
         "FROM bc_products p "
         "LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
+        "WHERE p.is_semi=FALSE "
         "GROUP BY p.id ORDER BY p.category, p.name, p.volume").fetchall()
     last = conn.execute(
         "SELECT counted_at FROM bc_recounts WHERE status='completed' "
@@ -1066,14 +1264,15 @@ def admin_home(_=Depends(verify_bar_user)):
             "SELECT id, supplier, doc_no, doc_date, total_gross, currency "
             "FROM bc_deliveries ORDER BY doc_date DESC, id DESC LIMIT 4").fetchall()
         products = conn.execute(
-            "SELECT COUNT(*) AS n FROM bc_products").fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM bc_products WHERE is_semi=FALSE").fetchone()["n"]
         no_price = conn.execute(
-            "SELECT COUNT(*) AS n FROM bc_products WHERE price IS NULL"
-        ).fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM bc_products "
+            "WHERE price IS NULL AND is_semi=FALSE").fetchone()["n"]
         empty = conn.execute(
             "SELECT COUNT(*) AS n FROM ("
             "  SELECT p.id FROM bc_products p "
             "  LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
+            "  WHERE p.is_semi=FALSE "
             "  GROUP BY p.id HAVING COALESCE(SUM(m.qty_base), 0) <= 0"
             ") s").fetchone()["n"]
         last_out = None
@@ -1163,7 +1362,8 @@ def stock_order(cover_days: int = Query(7, ge=1, le=60),
             "GROUP BY product_id",
             (previous["counted_at"], latest["counted_at"])).fetchall()}
         products = conn.execute(
-            "SELECT * FROM bc_products ORDER BY purchase_group, category, name").fetchall()
+            "SELECT * FROM bc_products WHERE is_semi=FALSE "
+            "ORDER BY purchase_group, category, name").fetchall()
     groups = {}
     total = 0.0
     items_count = 0
@@ -1274,7 +1474,7 @@ def start_recount(_=Depends(verify_bar_user)):
             "SELECT %s, p.id, p.name, p.unit, p.volume, p.price, "
             "COALESCE((SELECT SUM(m.qty_base) FROM bc_stock_moves m "
             "          WHERE m.product_id = p.id), 0) "
-            "FROM bc_products p", (row["id"],))
+            "FROM bc_products p WHERE p.is_semi=FALSE", (row["id"],))
         conn.commit()
         return _recount_detail(conn, row["id"])
 

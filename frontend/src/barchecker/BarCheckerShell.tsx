@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, Home, LogOut, Moon, MoreHorizontal, Settings, Sun, Truck,
+  Boxes, Eye, FlaskConical, Home, LogOut, Moon, MoreHorizontal, Settings, Sun, Truck,
   Wallet, Warehouse, Wine,
 } from 'lucide-react'
 import { clearSession, getRole } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'finance' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'finance' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
   { id: 'home', label: 'Главная', icon: Home },
@@ -29,7 +29,7 @@ export default function BarCheckerShell({
   const [theme, setThemeState] = useState<Theme>(getEffectiveTheme())
   const [sheetOpen, setSheetOpen] = useState(false)
   const admin = getRole() === 'admin'
-  const sheetActive = tab === 'products' || tab === 'finance' || tab === 'settings'
+  const sheetActive = tab === 'products' || tab === 'semis' || tab === 'finance' || tab === 'settings'
 
   useEffect(() => {
     fetch('/api/bc/public/settings')
@@ -151,6 +151,12 @@ export default function BarCheckerShell({
               <Boxes size={19} />
               <span className="bar-sheet-label">Продукты</span>
               <span className="bar-sheet-hint">цены и поставщики</span>
+            </button>
+            <button type="button" className="bar-sheet-item"
+                    onClick={() => pick('semis')}>
+              <FlaskConical size={19} />
+              <span className="bar-sheet-label">Полуфабрикаты</span>
+              <span className="bar-sheet-hint">сиропы и настойки</span>
             </button>
 
             {admin && (

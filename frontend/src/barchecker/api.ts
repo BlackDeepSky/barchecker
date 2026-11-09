@@ -19,6 +19,7 @@ export interface BcProduct {
   price: number | null
   supplier: string
   purchase_group: string
+  is_semi: boolean
 }
 
 export interface BcRecipeLine {
@@ -227,6 +228,29 @@ export interface BcFinance {
   profit: number
 }
 
+export interface BcSemiLine {
+  component_id: number
+  name: string
+  unit: 'л' | 'кг' | 'шт'
+  volume: number | null
+  price: number | null
+  qty: number
+  cost: number
+  is_semi: boolean
+}
+
+export interface BcSemi extends BcProduct {
+  lines: BcSemiLine[]
+  cost: number | null
+}
+
+export interface BcSemiIn {
+  name: string
+  volume: number
+  unit: 'л' | 'кг'
+  lines: { component_id: number; qty: number }[]
+}
+
 export interface BcRecount {
   id: number
   status: 'draft' | 'completed'
@@ -337,6 +361,21 @@ export const bcApi = {
     }, true),
   deleteProduct: (id: number) =>
     req<{ ok: boolean }>(`/api/bc/admin/products/${id}`, { method: 'DELETE' }, true),
+  semis: () => req<{ semis: BcSemi[] }>('/api/bc/admin/semis', {}, true),
+  createSemi: (data: BcSemiIn) =>
+    req<BcSemi>('/api/bc/admin/semis', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  updateSemi: (id: number, data: BcSemiIn) =>
+    req<BcSemi>(`/api/bc/admin/semis/${id}`, {
+      method: 'PUT', body: JSON.stringify(data),
+    }, true),
+  saveSemiRecipe: (id: number, lines: { component_id: number; qty: number }[]) =>
+    req<BcSemi>(`/api/bc/admin/semis/${id}/recipe`, {
+      method: 'PUT', body: JSON.stringify({ lines }),
+    }, true),
+  deleteSemi: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/semis/${id}`, { method: 'DELETE' }, true),
   suppliers: () => req<{ suppliers: string[] }>('/api/bc/admin/suppliers', {}, true),
   deliveries: () => req<{ deliveries: BcDelivery[] }>('/api/bc/admin/deliveries', {}, true),
   delivery: (id: number) => req<BcDelivery>(`/api/bc/admin/deliveries/${id}`, {}, true),

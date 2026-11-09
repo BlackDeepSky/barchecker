@@ -10,13 +10,14 @@ import {
 import BarCheckerShell from './BarCheckerShell'
 import Deliveries from './Deliveries'
 import Finance from './Finance'
+import Semis from './Semis'
 import Home from './Home'
 import Stock from './Stock'
 import { getRole } from '../auth'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'finance' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'finance' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
 type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
@@ -146,7 +147,8 @@ export default function BarCheckerAdmin() {
     finally { setBusy(false) }
   }
 
-  const products = data?.products || []
+  const allProducts = data?.products || []
+  const products = allProducts.filter((p) => !p.is_semi)
 
   return (
     <BarCheckerShell tab={tab} onTab={(t) => setTab(t as Tab)}>
@@ -321,6 +323,10 @@ export default function BarCheckerAdmin() {
       {tab === 'deliveries' && data && (
         <Deliveries products={products} currency={settings?.currency || 'BYN'}
                      onSaved={load} />
+      )}
+
+      {tab === 'semis' && data && (
+        <Semis products={allProducts} onChanged={load} />
       )}
 
       {tab === 'stock' && (
@@ -523,11 +529,11 @@ export default function BarCheckerAdmin() {
                 <Plus size={14} /> Ингредиент
               </button>
             </div>
-            {products.length === 0 && (
+            {allProducts.length === 0 && (
               <div className="bar-note">Сначала добавьте продукты на вкладке «Продукты».</div>
             )}
             {(itemForm.recipe || []).map((row, idx) => {
-              const product = products.find((p) => p.id === row.product_id)
+              const product = allProducts.find((p) => p.id === row.product_id)
               return (
                 <div className="bar-ingredient-row" key={idx}>
                   <select className="form-input" value={row.product_id || 0}
@@ -537,9 +543,10 @@ export default function BarCheckerAdmin() {
                             setItemForm({ ...itemForm, recipe: rows })
                           }}>
                     <option value={0}>— продукт —</option>
-                    {products.map((p) => (
+                    {allProducts.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.volume != null ? ` · ${volumeText(p.volume, p.unit)}` : ''}
+                        {p.name}{p.is_semi ? ' · п/ф' : ''}
+                        {p.volume != null ? ` · ${volumeText(p.volume, p.unit)}` : ''}
                       </option>
                     ))}
                   </select>
@@ -565,7 +572,7 @@ export default function BarCheckerAdmin() {
               )
             })}
             {(() => {
-              const cost = recipeCost(itemForm.recipe || [], products)
+              const cost = recipeCost(itemForm.recipe || [], allProducts)
               if (!cost) return null
               return (
                 <div className="bar-form-calc">

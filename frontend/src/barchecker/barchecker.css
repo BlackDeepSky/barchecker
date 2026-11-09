@@ -411,9 +411,9 @@ button.bar-segment.active { background: var(--surface); }
 }
 
 /* Финансы */
-.bar-kpis-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bar-kpis.bar-kpis-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 640px) {
-  .bar-kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bar-kpis.bar-kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .bc-month-input { width: 160px; }
 .bc-expense-list { margin-top: 4px; }
@@ -429,3 +429,24 @@ button.bar-segment.active { background: var(--surface); }
 .bc-expense-category { display: block; font-size: 13px; font-weight: 600; }
 .bc-expense-meta { display: block; margin-top: 1px; color: var(--ink-3); font-size: 10.5px; }
 .bc-expense-money { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+
+/* Полуфабрикаты */
+.bc-semi-line { width: 100%; text-align: left; }
+.bc-semi-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 38px;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.bc-semi-row .bc-semi-product { grid-column: 1 / -1; }
+.bc-semi-line-cost {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 600px) {
+  .bc-semi-row { grid-template-columns: minmax(0, 1fr) 88px 38px; }
+}

@@ -185,12 +185,16 @@ def _ensure_barchecker_tables(conn):
             price NUMERIC(12,2),
             supplier TEXT NOT NULL DEFAULT '',
             purchase_group TEXT NOT NULL DEFAULT '',
+            is_semi BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT NOW()
         )
     """)
     conn.execute(
         "ALTER TABLE bc_products ADD COLUMN IF NOT EXISTS "
         "purchase_group TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        "ALTER TABLE bc_products ADD COLUMN IF NOT EXISTS "
+        "is_semi BOOLEAN NOT NULL DEFAULT FALSE")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS bc_recipe_lines (
             id SERIAL PRIMARY KEY,
@@ -203,6 +207,21 @@ def _ensure_barchecker_tables(conn):
     """)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_bc_recipe_item ON bc_recipe_lines(item_id, sort)")
+    # Полуфабрикат — тот же продукт с is_semi, но цена считается из состава,
+    # а не вводится руками. Так меню и склад работают с ним одинаково.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_semi_lines (
+            id SERIAL PRIMARY KEY,
+            semi_id INTEGER NOT NULL REFERENCES bc_products(id) ON DELETE CASCADE,
+            component_id INTEGER NOT NULL REFERENCES bc_products(id) ON DELETE RESTRICT,
+            qty DOUBLE PRECISION NOT NULL CHECK (qty > 0),
+            sort INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (semi_id, component_id)
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_semi_lines_semi "
+        "ON bc_semi_lines(semi_id, sort)")
     # Приходы (ТТН). Журнал — источник цен и количеств: продукт получает цену
     # из последнего прихода, а остаток считается по складским движениям.
     conn.execute("""
