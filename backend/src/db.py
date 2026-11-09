@@ -339,6 +339,42 @@ def _ensure_barchecker_tables(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_bc_expenses_date "
         "ON bc_expenses(expense_date DESC, id DESC)")
+    # Магазин: покупки хозтоваров и продуктов. Складские строки создают
+    # движение склада, строки-расходы — только деньги.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_shop_purchases (
+            id SERIAL PRIMARY KEY,
+            purchase_date DATE NOT NULL,
+            store TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            total NUMERIC(12,2) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT NOW()
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_shop_purchases_date "
+        "ON bc_shop_purchases(purchase_date DESC, id DESC)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bc_shop_items (
+            id SERIAL PRIMARY KEY,
+            purchase_id INTEGER NOT NULL REFERENCES bc_shop_purchases(id) ON DELETE CASCADE,
+            product_id INTEGER REFERENCES bc_products(id) ON DELETE RESTRICT,
+            name TEXT NOT NULL,
+            qty NUMERIC(12,3) NOT NULL CHECK (qty > 0),
+            unit TEXT NOT NULL DEFAULT 'шт',
+            price NUMERIC(12,2) NOT NULL DEFAULT 0,
+            total NUMERIC(12,2) NOT NULL DEFAULT 0,
+            is_stock BOOLEAN NOT NULL DEFAULT FALSE,
+            expense_category TEXT NOT NULL DEFAULT '',
+            sort INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_shop_items_purchase "
+        "ON bc_shop_items(purchase_id, sort)")
+    conn.execute(
+        "ALTER TABLE bc_stock_moves ADD COLUMN IF NOT EXISTS shop_id INTEGER "
+        "REFERENCES bc_shop_purchases(id) ON DELETE CASCADE")
     conn.execute(
         "ALTER TABLE bc_stock_moves ADD COLUMN IF NOT EXISTS recount_id INTEGER "
         "REFERENCES bc_recounts(id) ON DELETE CASCADE")

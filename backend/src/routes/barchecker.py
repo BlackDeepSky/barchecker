@@ -8,7 +8,7 @@ import io
 import math
 import os
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import qrcode
@@ -123,6 +123,23 @@ class SemiIn(BaseModel):
 
 class SemiRecipeIn(BaseModel):
     lines: list[SemiLineIn] = []
+
+
+class ShopItemIn(BaseModel):
+    product_id: int | None = None
+    name: str = ""
+    qty: float = 0
+    unit: str = "шт"
+    price: float = 0
+    is_stock: bool = False
+    expense_category: str = ""
+
+
+class ShopIn(BaseModel):
+    date: str
+    store: str = ""
+    note: str = ""
+    items: list[ShopItemIn] = []
 
 
 class RevenueIn(BaseModel):
@@ -934,6 +951,12 @@ def delete_product(product_id: int, _=Depends(verify_bar_user)):
         if semi_used:
             raise HTTPException(
                 409, detail="Продукт входит в полуфабрикат — сначала уберите его оттуда")
+        shop_used = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_shop_items WHERE product_id=%s",
+            (product_id,)).fetchone()["n"]
+        if shop_used:
+            raise HTTPException(
+                409, detail="Продукт есть в покупках магазина — сначала удалите покупку")
         moved = conn.execute(
             "SELECT COUNT(*) AS n FROM bc_stock_moves WHERE product_id=%s",
             (product_id,)).fetchone()["n"]
@@ -1358,7 +1381,7 @@ def stock_order(cover_days: int = Query(7, ge=1, le=60),
             "FROM bc_stock_moves GROUP BY product_id").fetchall()}
         arrivals = {row["product_id"]: float(row["qty_base"] or 0) for row in conn.execute(
             "SELECT product_id, SUM(qty_base) AS qty_base FROM bc_stock_moves "
-            "WHERE kind='delivery' AND created_at > %s AND created_at <= %s "
+            "WHERE kind IN ('delivery','shop') AND created_at > %s AND created_at <= %s "
             "GROUP BY product_id",
             (previous["counted_at"], latest["counted_at"])).fetchall()}
         products = conn.execute(
@@ -1551,6 +1574,161 @@ def delete_recount(recount_id: int, _=Depends(verify_bar_user)):
     return {"ok": True}
 
 
+# ------------------------------------------------------------------- магазин
+
+
+SHOP_EXPENSE_CATEGORIES = ("Хозтовары", "Продукты", "Прочее")
+
+
+def _monday(value: str = "") -> date:
+    day = _parse_doc_date(value) if value else date.today()
+    return day - timedelta(days=day.weekday())
+
+
+def _shop_items(conn, purchase_id: int) -> list:
+    rows = conn.execute(
+        "SELECT * FROM bc_shop_items WHERE purchase_id=%s ORDER BY sort, id",
+        (purchase_id,)).fetchall()
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["qty"] = float(item["qty"] or 0)
+        item["price"] = float(item["price"] or 0)
+        item["total"] = float(item["total"] or 0)
+        items.append(item)
+    return items
+
+
+def _shop_detail(conn, purchase_id: int) -> dict:
+    row = conn.execute(
+        "SELECT * FROM bc_shop_purchases WHERE id=%s", (purchase_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail="Покупка не найдена")
+    data = dict(row)
+    data["purchase_date"] = data["purchase_date"].isoformat()
+    data["total"] = float(data["total"] or 0)
+    data["created_at"] = data["created_at"].isoformat() if data["created_at"] else ""
+    data["items"] = _shop_items(conn, purchase_id)
+    return data
+
+
+@router.get("/admin/shop")
+def shop_summary(week: str = Query(""), _=Depends(verify_bar_user)):
+    start = _monday(week)
+    end = start + timedelta(days=6)
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bc_shop_purchases "
+            "WHERE purchase_date >= %s AND purchase_date <= %s "
+            "ORDER BY purchase_date DESC, id DESC", (start, end)).fetchall()
+        purchases = [_shop_detail(conn, row["id"]) for row in rows]
+        supply = float(conn.execute(
+            "SELECT COALESCE(SUM(total_gross), 0) AS total FROM bc_deliveries "
+            "WHERE doc_date >= %s AND doc_date <= %s",
+            (start, end)).fetchone()["total"] or 0)
+    store_total = round(sum(purchase["total"] for purchase in purchases), 2)
+    return {
+        "week_start": start.isoformat(),
+        "week_end": end.isoformat(),
+        "store_total": store_total,
+        "supply_total": round(supply, 2),
+        "spent": round(store_total + supply, 2),
+        "purchases": purchases,
+    }
+
+
+@router.post("/admin/shop")
+def create_shop_purchase(data: ShopIn, _=Depends(verify_bar_user)):
+    day = _parse_doc_date(data.date)
+    if not data.items:
+        raise HTTPException(400, detail="Добавьте хотя бы одну строку")
+    with get_db() as conn:
+        prepared = []
+        for index, item in enumerate(data.items, start=1):
+            qty = round(float(item.qty or 0), 3)
+            price = round(float(item.price or 0), 2)
+            if qty <= 0:
+                raise HTTPException(400, detail=f"Строка {index}: количество должно быть больше нуля")
+            if price < 0:
+                raise HTTPException(400, detail=f"Строка {index}: цена не может быть отрицательной")
+            product = None
+            if item.product_id:
+                product = _product(conn, item.product_id)
+                if product["is_semi"]:
+                    raise HTTPException(
+                        400, detail=f"«{product['name']}» — полуфабрикат, его не покупают")
+            is_stock = bool(item.is_stock)
+            if is_stock and product is None:
+                raise HTTPException(400, detail=f"Строка {index}: выберите продукт для склада")
+            name = (product["name"] if product else _clean(item.name, 160))
+            if not name:
+                raise HTTPException(400, detail=f"Строка {index}: укажите название")
+            unit = product["unit"] if product else (_clean(item.unit, 10) or "шт")
+            prepared.append({
+                "product": product,
+                "name": name,
+                "qty": qty,
+                "unit": unit,
+                "price": price,
+                "total": round(qty * price, 2),
+                "is_stock": is_stock,
+                "expense_category": (item.expense_category
+                                     if item.expense_category in SHOP_EXPENSE_CATEGORIES
+                                     else "Прочее"),
+            })
+        total = round(sum(item["total"] for item in prepared), 2)
+        row = conn.execute(
+            "INSERT INTO bc_shop_purchases (purchase_date, store, note, total) "
+            "VALUES (%s,%s,%s,%s) RETURNING id",
+            (day, _clean(data.store, 80), _clean(data.note, 300), total)).fetchone()
+        purchase_id = int(row["id"])
+        for sort, item in enumerate(prepared):
+            product = item["product"]
+            conn.execute(
+                "INSERT INTO bc_shop_items (purchase_id, product_id, name, qty, unit, "
+                "price, total, is_stock, expense_category, sort) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (purchase_id, product["id"] if product else None, item["name"],
+                 item["qty"], item["unit"], item["price"], item["total"],
+                 item["is_stock"], item["expense_category"], sort))
+            if item["is_stock"] and product is not None:
+                qty_base = (item["qty"] if item["unit"] == "шт"
+                            else item["qty"] * float(product["volume"] or 0) * 1000)
+                if item["unit"] != "шт" and not product["volume"]:
+                    raise HTTPException(
+                        400, detail=f"У продукта «{product['name']}» не задан объём упаковки")
+                conn.execute(
+                    "INSERT INTO bc_stock_moves (product_id, qty_base, kind, shop_id, note) "
+                    "VALUES (%s,%s,'shop',%s,%s)",
+                    (product["id"], round(qty_base, 3), purchase_id,
+                     f"Магазин: {data.store}".strip()))
+        detail = _shop_detail(conn, purchase_id)
+        conn.commit()
+    return detail
+
+
+@router.delete("/admin/shop/{purchase_id}")
+def delete_shop_purchase(purchase_id: int, _=Depends(verify_bar_user)):
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, created_at FROM bc_shop_purchases WHERE id=%s",
+            (purchase_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, detail="Покупка не найдена")
+        locked = conn.execute(
+            "SELECT id, status FROM bc_recounts WHERE created_at > %s "
+            "ORDER BY created_at LIMIT 1", (row["created_at"],)).fetchone()
+        if locked is not None:
+            if locked["status"] == "draft":
+                raise HTTPException(
+                    409, detail="Покупка попала в черновик переучёта — сначала удалите черновик")
+            raise HTTPException(
+                409, detail="Покупка уже попала в проведённый переучёт — удалить нельзя")
+        conn.execute("DELETE FROM bc_shop_purchases WHERE id=%s", (purchase_id,))
+        conn.commit()
+    return {"ok": True}
+
+
 # ------------------------------------------------------------ поставщики и цены
 
 
@@ -1613,6 +1791,10 @@ def get_finance(month: str = Query(""), _=Depends(verify_bar_admin)):
             "SELECT COALESCE(SUM(total_gross), 0) AS total FROM bc_deliveries "
             "WHERE doc_date >= %s AND doc_date < %s",
             (start, end)).fetchone()["total"] or 0)
+        shop_total = float(conn.execute(
+            "SELECT COALESCE(SUM(total), 0) AS total FROM bc_shop_purchases "
+            "WHERE purchase_date >= %s AND purchase_date < %s",
+            (start, end)).fetchone()["total"] or 0)
         rows = conn.execute(
             "SELECT * FROM bc_expenses WHERE expense_date >= %s AND expense_date < %s "
             "ORDER BY expense_date DESC, id DESC", (start, end)).fetchall()
@@ -1633,9 +1815,10 @@ def get_finance(month: str = Query(""), _=Depends(verify_bar_admin)):
         "revenue_source": "manual" if manual is not None else "recounts",
         "revenue_note": manual["note"] if manual is not None else "",
         "purchases": purchases,
+        "shop_total": round(shop_total, 2),
         "expenses": expenses,
         "expenses_total": expenses_total,
-        "profit": round(revenue - purchases - expenses_total, 2),
+        "profit": round(revenue - purchases - shop_total - expenses_total, 2),
     }
 
 

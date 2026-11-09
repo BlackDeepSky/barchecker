@@ -133,9 +133,12 @@ export default function Finance({ currency }: { currency: string }) {
           <small>{data?.revenue_source === 'manual' ? 'введена вручную' : 'из переучётов'}</small>
         </div>
         <div className="bar-kpi">
-          <span>Приход</span>
-          <b>{money(data?.purchases, currency)}</b>
-          <small>по ТТН, с НДС</small>
+          <span>Закупки</span>
+          <b>{money((data?.purchases || 0) + (data?.shop_total || 0), currency)}</b>
+          <small>
+            ТТН {money(data?.purchases, currency)}
+            {data?.shop_total ? ` · магазин ${money(data.shop_total, currency)}` : ''}
+          </small>
         </div>
         <div className="bar-kpi">
           <span>Расходы</span>

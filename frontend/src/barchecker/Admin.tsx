@@ -11,6 +11,7 @@ import BarCheckerShell from './BarCheckerShell'
 import Deliveries from './Deliveries'
 import Finance from './Finance'
 import Prices from './Prices'
+import Shop from './Shop'
 import Semis from './Semis'
 import Home from './Home'
 import Stock from './Stock'
@@ -18,7 +19,7 @@ import { getRole } from '../auth'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
-type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'finance' | 'prices' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
 type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
@@ -329,6 +330,11 @@ export default function BarCheckerAdmin() {
       {tab === 'semis' && data && (
         <Semis products={allProducts} currency={settings?.currency || 'BYN'}
                onChanged={load} />
+      )}
+
+      {tab === 'shop' && data && (
+        <Shop products={products} currency={settings?.currency || 'BYN'}
+              onChanged={load} />
       )}
 
       {tab === 'stock' && (

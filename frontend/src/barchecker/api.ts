@@ -231,9 +231,55 @@ export interface BcFinance {
   revenue_source: 'manual' | 'recounts'
   revenue_note: string
   purchases: number
+  shop_total: number
   expenses: BcExpense[]
   expenses_total: number
   profit: number
+}
+
+export interface BcShopItem {
+  id: number
+  product_id: number | null
+  name: string
+  qty: number
+  unit: string
+  price: number
+  total: number
+  is_stock: boolean
+  expense_category: string
+}
+
+export interface BcShopPurchase {
+  id: number
+  purchase_date: string
+  store: string
+  note: string
+  total: number
+  items: BcShopItem[]
+}
+
+export interface BcShopSummary {
+  week_start: string
+  week_end: string
+  store_total: number
+  supply_total: number
+  spent: number
+  purchases: BcShopPurchase[]
+}
+
+export interface BcShopIn {
+  date: string
+  store: string
+  note: string
+  items: {
+    product_id: number | null
+    name: string
+    qty: number
+    unit: string
+    price: number
+    is_stock: boolean
+    expense_category: string
+  }[]
 }
 
 export interface BcSemiLine {
@@ -396,6 +442,14 @@ export const bcApi = {
   stock: () => req<BcStock>('/api/bc/admin/stock', {}, true),
   home: () => req<BcHome>('/api/bc/admin/home', {}, true),
   prices: () => req<{ items: BcPrice[]; suppliers: string[] }>('/api/bc/admin/prices', {}, true),
+  shop: (week = '') =>
+    req<BcShopSummary>(`/api/bc/admin/shop?week=${week}`, {}, true),
+  createShop: (data: BcShopIn) =>
+    req<BcShopPurchase>('/api/bc/admin/shop', {
+      method: 'POST', body: JSON.stringify(data),
+    }, true),
+  deleteShop: (id: number) =>
+    req<{ ok: boolean }>(`/api/bc/admin/shop/${id}`, { method: 'DELETE' }, true),
   finance: (month: string) =>
     req<BcFinance>(`/api/bc/admin/finance?month=${month}`, {}, true),
   saveRevenue: (month: string, amount: number, note: string) =>
