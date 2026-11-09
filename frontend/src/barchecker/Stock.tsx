@@ -45,7 +45,11 @@ function varianceOf(draft: BcRecount, counts: Record<number, string>) {
     const variance = actual - item.expected_base
     const value = item.price == null
       ? 0
-      : variance / (item.unit === 'шт' ? 1 : 1000) * item.price
+      : item.unit === 'шт'
+        ? variance * item.price
+        : item.volume
+          ? variance / (item.volume * 1000) * item.price
+          : 0
     if (variance < 0) shortage += -value
     else surplus += value
   }
