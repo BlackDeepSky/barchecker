@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Boxes, Eye, LogOut, Moon, Settings, Sun, Truck, Warehouse, Wine,
+  Boxes, Eye, Home, LogOut, Moon, Settings, Sun, Truck, Warehouse, Wine,
 } from 'lucide-react'
-import { clearSession } from '../auth'
+import { clearSession, getRole } from '../auth'
 import { getEffectiveTheme, setTheme, type Theme } from '../theme'
 
-type Tab = 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
 
 const TABS: { id: Tab; label: string; icon: typeof Wine }[] = [
+  { id: 'home', label: 'Главная', icon: Home },
   { id: 'menu', label: 'Меню', icon: Wine },
   { id: 'products', label: 'Продукты', icon: Boxes },
   { id: 'deliveries', label: 'Поставки', icon: Truck },
@@ -27,6 +28,8 @@ export default function BarCheckerShell({
     name: 'BarChecker', short: 'BarChecker', logo: '', accent: '',
   })
   const [theme, setThemeState] = useState<Theme>(getEffectiveTheme())
+  const admin = getRole() === 'admin'
+  const tabs = TABS.filter((item) => admin || item.id !== 'settings')
   useEffect(() => {
     fetch('/api/bc/public/settings')
       .then((r) => r.json())
@@ -86,7 +89,7 @@ export default function BarCheckerShell({
       </header>
 
       <nav className="bar-tabs" aria-label="Разделы BarChecker">
-        {TABS.map(({ id, label, icon: Icon }) => (
+        {tabs.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button"
                   className={`bar-tab${tab === id ? ' active' : ''}`}
                   aria-current={tab === id ? 'page' : undefined}

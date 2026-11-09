@@ -18,6 +18,7 @@ export interface BcProduct {
   unit: 'л' | 'кг' | 'шт'
   price: number | null
   supplier: string
+  purchase_group: string
 }
 
 export interface BcRecipeLine {
@@ -162,6 +163,51 @@ export interface BcRecountItem {
   variance_value: number
 }
 
+export interface BcHomeDelivery {
+  id: number
+  supplier: string
+  doc_no: string
+  doc_date: string
+  total_gross: number
+  currency: string
+}
+
+export interface BcHome {
+  currency: string
+  stock: { items: number; value: number; liters: number; kg: number; pieces: number }
+  last_recount: BcRecount | null
+  draft: { id: number; created_at: string; positions: number; counted: number } | null
+  week_deliveries: { count: number; total: number }
+  recent_deliveries: BcHomeDelivery[]
+  attention: { kind: string; text: string }[]
+}
+
+export interface BcOrderItem {
+  product_id: number
+  name: string
+  volume: number | null
+  unit: 'л' | 'кг' | 'шт'
+  packs: number
+  supplier: string
+  price: number | null
+  sum: number
+  stock_display: number
+  usage_display: number
+  need_display: number
+}
+
+export interface BcOrder {
+  available: boolean
+  reason: string
+  period_days?: number
+  cover_days?: number
+  data_from?: string
+  data_to?: string
+  groups: { group: string; items: BcOrderItem[]; sum: number }[]
+  total: number
+  items_count: number
+}
+
 export interface BcRecount {
   id: number
   status: 'draft' | 'completed'
@@ -282,6 +328,9 @@ export const bcApi = {
   deleteDelivery: (id: number) =>
     req<{ ok: boolean }>(`/api/bc/admin/deliveries/${id}`, { method: 'DELETE' }, true),
   stock: () => req<BcStock>('/api/bc/admin/stock', {}, true),
+  home: () => req<BcHome>('/api/bc/admin/home', {}, true),
+  order: (coverDays = 7) =>
+    req<BcOrder>(`/api/bc/admin/order?cover_days=${coverDays}`, {}, true),
   recounts: () => req<{ recounts: BcRecount[] }>('/api/bc/admin/recounts', {}, true),
   recount: (id: number) => req<BcRecount>(`/api/bc/admin/recounts/${id}`, {}, true),
   startRecount: () => req<BcRecount>('/api/bc/admin/recounts', { method: 'POST' }, true),

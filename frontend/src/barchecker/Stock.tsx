@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeft, Check, ClipboardList, History, Save, Search, Trash2, Warehouse, X,
+  ArrowLeft, Check, ClipboardList, Copy, History, Save, Search, ShoppingCart, Trash2, Warehouse, X,
 } from 'lucide-react'
 import Modal from '../components/Modal'
-import { bcApi, type BcRecount, type BcRecountItem, type BcStock } from './api'
+import { bcApi, type BcOrder, type BcRecount, type BcRecountItem, type BcStock } from './api'
 import { plural, volumeText } from './columns'
 import './barchecker.css'
 
@@ -57,7 +57,7 @@ function varianceOf(draft: BcRecount, counts: Record<number, string>) {
 }
 
 /** Склад: остатки, переучёт и история. Остаток — сумма движений, не поле в карточке. */
-export default function Stock({ currency }: { currency: string }) {
+export default function Stock({ currency, admin }: { currency: string; admin: boolean }) {
   const [mode, setMode] = useState<Mode>('stock')
   const [stock, setStock] = useState<BcStock | null>(null)
   const [recounts, setRecounts] = useState<BcRecount[]>([])
@@ -72,6 +72,10 @@ export default function Stock({ currency }: { currency: string }) {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
+  const [order, setOrder] = useState<BcOrder | null>(null)
+  const [orderOpen, setOrderOpen] = useState(false)
+  const [cover, setCover] = useState(7)
+  const [copied, setCopied] = useState(false)
 
   const showToast = (text: string) => {
     setToast(text)
@@ -177,6 +181,40 @@ export default function Stock({ currency }: { currency: string }) {
       setError(e.message || 'Не удалось провести переучёт')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const openOrder = async (days = cover) => {
+    setOrderOpen(true)
+    setBusy(true)
+    try {
+      setOrder(await bcApi.order(days))
+    } catch (e: any) {
+      setError(e.message || 'Не удалось собрать заявку')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyOrder = async () => {
+    if (!order?.available || order.groups.length === 0) return
+    const lines = [`Заявка на ${order.cover_days} дн.`]
+    for (const group of order.groups) {
+      lines.push('', group.group)
+      for (const item of group.items) {
+        const qty = item.unit === 'шт'
+          ? `${item.packs} шт`
+          : `${item.packs} уп. по ${num(item.volume)} ${item.unit}`
+        lines.push(`- ${item.name} — ${qty}${item.supplier ? ` (${item.supplier})` : ''}`)
+      }
+    }
+    lines.push('', `Итого: ${money(order.total, currency)}`)
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setError('Не удалось скопировать заявку')
     }
   }
 
@@ -307,11 +345,19 @@ export default function Stock({ currency }: { currency: string }) {
                 )}
             </div>
             {mode === 'stock' && (
-              <button type="button" className="btn btn-primary"
-                      disabled={busy || !stock?.items.length}
-                      onClick={() => void startRecount()}>
-                <ClipboardList size={16} /> Переучёт
-              </button>
+              <div className="btn-group">
+                {admin && (
+                  <button type="button" className="btn btn-secondary" disabled={busy}
+                          onClick={() => void openOrder()}>
+                    <ShoppingCart size={16} /> Заявка
+                  </button>
+                )}
+                <button type="button" className="btn btn-primary"
+                        disabled={busy || !stock?.items.length}
+                        onClick={() => void startRecount()}>
+                  <ClipboardList size={16} /> Переучёт
+                </button>
+              </div>
             )}
           </div>
 
@@ -455,6 +501,76 @@ export default function Stock({ currency }: { currency: string }) {
             )
           )}
         </>
+      )}
+
+      {orderOpen && (
+        <Modal title="Заявка поставщику" onClose={() => setOrderOpen(false)} maxWidth={620}
+               footer={<div className="btn-group bar-modal-actions">
+                 <button className="btn btn-secondary" onClick={() => setOrderOpen(false)}>
+                   Закрыть
+                 </button>
+                 <button className="btn btn-primary" disabled={!order?.available || !order.groups.length}
+                         onClick={() => void copyOrder()}>
+                   <Copy size={16} /> {copied ? 'Скопировано' : 'Скопировать'}
+                 </button>
+               </div>}>
+          <div className="bar-segments" role="tablist" aria-label="Горизонт заявки">
+            {[7, 14, 30].map((days) => (
+              <button type="button" key={days} role="tab"
+                      className={`bar-segment${cover === days ? ' active' : ''}`}
+                      onClick={() => { setCover(days); void openOrder(days) }}>
+                {days} дн.
+              </button>
+            ))}
+          </div>
+          {!order ? (
+            <div className="bar-empty">Собираю заявку…</div>
+          ) : !order.available ? (
+            <div className="bar-empty">
+              <ClipboardList size={26} />
+              <div>Пока не из чего собрать</div>
+              <p>{order.reason}</p>
+            </div>
+          ) : order.groups.length === 0 ? (
+            <div className="bar-empty">
+              <div>Всё хватает</div>
+              <p>Остатка достаточно на выбранный горизонт.</p>
+            </div>
+          ) : (
+            <>
+              <div className="bar-menu-meta">
+                <span>расход за {order.period_days} дн.</span>
+                <span className="bar-dot">·</span>
+                <span>позиций: <b>{order.items_count}</b></span>
+              </div>
+              {order.groups.map((group) => (
+                <div className="bc-order-group" key={group.group}>
+                  <div className="bar-section-head">
+                    <h3>{group.group}</h3>
+                    <span className="bc-order-sum">{money(group.sum, currency)}</span>
+                  </div>
+                  {group.items.map((item) => (
+                    <div className="bc-order-row" key={item.product_id}>
+                      <span className="bc-order-name">{item.name}</span>
+                      <span className="bc-order-meta">
+                        нужно {num(item.need_display)} {item.unit}
+                        {' · '}остаток {num(item.stock_display)} {item.unit}
+                        {item.supplier ? ` · ${item.supplier}` : ''}
+                      </span>
+                      <span className="bc-order-qty">
+                        {item.packs} {item.unit === 'шт' ? 'шт' : 'уп.'}
+                      </span>
+                      <span className="bc-order-money">{money(item.sum, currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+              <div className="bar-form-calc">
+                <span>Итого <b>{money(order.total, currency)}</b></span>
+              </div>
+            </>
+          )}
+        </Modal>
       )}
 
       {completeOpen && draft && (

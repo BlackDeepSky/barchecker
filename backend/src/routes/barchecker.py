@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel
 
-from ..auth import verify_bar_user
+from ..auth import verify_bar_admin, verify_bar_user
 from ..config import BC_DATA_DIR
 from ..db import get_db
 
@@ -67,6 +67,7 @@ class ProductIn(BaseModel):
     unit: str = "л"
     price: float | None = None
     supplier: str = ""
+    purchase_group: str = ""
 
 
 class RecipeLineIn(BaseModel):
@@ -494,13 +495,13 @@ def public_logo(name: str):
 
 
 @router.get("/admin/settings")
-def admin_settings(_=Depends(verify_bar_user)):
+def admin_settings(_=Depends(verify_bar_admin)):
     with get_db() as conn:
         return _settings(conn)
 
 
 @router.put("/admin/settings")
-def update_settings(data: SettingsIn, _=Depends(verify_bar_user)):
+def update_settings(data: SettingsIn, _=Depends(verify_bar_admin)):
     name = _clean(data.venue_name, 120)
     if not name:
         raise HTTPException(400, detail="Укажите название заведения")
@@ -521,7 +522,7 @@ def update_settings(data: SettingsIn, _=Depends(verify_bar_user)):
 
 
 @router.post("/admin/logo")
-def upload_logo(file: UploadFile = File(...), _=Depends(verify_bar_user)):
+def upload_logo(file: UploadFile = File(...), _=Depends(verify_bar_admin)):
     data = file.file.read()
     if not data:
         raise HTTPException(400, detail="Пустой файл")
@@ -747,7 +748,7 @@ def _product_fields(data: ProductIn):
     if data.price is not None and data.price < 0:
         raise HTTPException(400, detail="Цена не может быть отрицательной")
     return (name, _clean(data.category, 80), volume, unit, data.price,
-            _clean(data.supplier, 120))
+            _clean(data.supplier, 120), _clean(data.purchase_group, 80))
 
 
 @router.get("/admin/products")
@@ -763,8 +764,9 @@ def create_product(data: ProductIn, _=Depends(verify_bar_user)):
     fields = _product_fields(data)
     with get_db() as conn:
         row = conn.execute(
-            "INSERT INTO bc_products (name, category, volume, unit, price, supplier) "
-            "VALUES (%s,%s,%s,%s,%s,%s) RETURNING *", fields).fetchone()
+            "INSERT INTO bc_products (name, category, volume, unit, price, supplier, "
+            "purchase_group) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+            fields).fetchone()
         conn.commit()
     return _product_dict(row)
 
@@ -793,7 +795,7 @@ def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user))
                     detail="Объём и единицу нельзя менять: у продукта уже есть приходы или переучёты")
         row = conn.execute(
             "UPDATE bc_products SET name=%s, category=%s, volume=%s, unit=%s, "
-            "price=%s, supplier=%s WHERE id=%s RETURNING *",
+            "price=%s, supplier=%s, purchase_group=%s WHERE id=%s RETURNING *",
             (*fields, product_id)).fetchone()
         conn.commit()
     return _product_dict(row)
@@ -993,18 +995,15 @@ def delete_delivery(delivery_id: int, _=Depends(verify_bar_user)):
 # ------------------------------------------------------------------ склад
 
 
-@router.get("/admin/stock")
-def get_stock(_=Depends(verify_bar_user)):
-    """Текущий остаток — сумма всех движений, без отдельного «остатка» в карточке."""
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT p.*, COALESCE(SUM(m.qty_base), 0) AS stock_base "
-            "FROM bc_products p "
-            "LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
-            "GROUP BY p.id ORDER BY p.category, p.name, p.volume").fetchall()
-        last = conn.execute(
-            "SELECT counted_at FROM bc_recounts WHERE status='completed' "
-            "ORDER BY completed_at DESC LIMIT 1").fetchone()
+def _stock_payload(conn) -> dict:
+    rows = conn.execute(
+        "SELECT p.*, COALESCE(SUM(m.qty_base), 0) AS stock_base "
+        "FROM bc_products p "
+        "LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
+        "GROUP BY p.id ORDER BY p.category, p.name, p.volume").fetchall()
+    last = conn.execute(
+        "SELECT counted_at FROM bc_recounts WHERE status='completed' "
+        "ORDER BY completed_at DESC LIMIT 1").fetchone()
     items = [_stock_row(row) for row in rows]
     totals = {"value": 0.0, "liters": 0.0, "kg": 0.0, "pieces": 0.0}
     for item in items:
@@ -1019,6 +1018,188 @@ def get_stock(_=Depends(verify_bar_user)):
         "items": items,
         "totals": {key: round(value, 2) for key, value in totals.items()},
         "based_on": last["counted_at"].isoformat() if last and last["counted_at"] else "",
+    }
+
+
+@router.get("/admin/stock")
+def get_stock(_=Depends(verify_bar_user)):
+    """Текущий остаток — сумма всех движений, без отдельного «остатка» в карточке."""
+    with get_db() as conn:
+        return _stock_payload(conn)
+
+
+@router.get("/admin/home")
+def admin_home(_=Depends(verify_bar_user)):
+    """Главная: что происходит сейчас, без похода по разделам."""
+    with get_db() as conn:
+        settings = _settings(conn)
+        stock = _stock_payload(conn)
+        last = conn.execute(
+            "SELECT * FROM bc_recounts WHERE status='completed' "
+            "ORDER BY completed_at DESC LIMIT 1").fetchone()
+        draft = conn.execute(
+            "SELECT * FROM bc_recounts WHERE status='draft' LIMIT 1").fetchone()
+        week = conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(total_gross), 0) AS total "
+            "FROM bc_deliveries WHERE doc_date >= CURRENT_DATE - 6").fetchone()
+        recent = conn.execute(
+            "SELECT id, supplier, doc_no, doc_date, total_gross, currency "
+            "FROM bc_deliveries ORDER BY doc_date DESC, id DESC LIMIT 4").fetchall()
+        products = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_products").fetchone()["n"]
+        no_price = conn.execute(
+            "SELECT COUNT(*) AS n FROM bc_products WHERE price IS NULL"
+        ).fetchone()["n"]
+        empty = conn.execute(
+            "SELECT COUNT(*) AS n FROM ("
+            "  SELECT p.id FROM bc_products p "
+            "  LEFT JOIN bc_stock_moves m ON m.product_id = p.id "
+            "  GROUP BY p.id HAVING COALESCE(SUM(m.qty_base), 0) <= 0"
+            ") s").fetchone()["n"]
+        last_out = None
+        if last is not None:
+            detail = _recount_detail(conn, last["id"])
+            detail.pop("items", None)
+            last_out = detail
+        draft_out = None
+        if draft is not None:
+            items = _recount_items(conn, draft["id"])
+            draft_out = {
+                "id": draft["id"],
+                "created_at": draft["created_at"].isoformat() if draft["created_at"] else "",
+                "positions": len(items),
+                "counted": sum(1 for item in items if item["actual_base"] is not None),
+            }
+    attention = []
+    if products == 0:
+        attention.append({"kind": "products", "text": "Добавьте продукты — без них нет меню и склада"})
+    if draft_out is not None:
+        attention.append({
+            "kind": "draft",
+            "text": f"Черновик переучёта: посчитано {draft_out['counted']} из {draft_out['positions']}",
+        })
+    if last_out is None and products > 0:
+        attention.append({"kind": "recount", "text": "Переучёт ещё не проводился"})
+    if no_price:
+        attention.append({"kind": "price", "text": f"{no_price} продуктов без закупочной цены"})
+    if empty:
+        attention.append({"kind": "stock", "text": f"{empty} продуктов без остатка"})
+    return {
+        "currency": settings.get("currency") or "BYN",
+        "stock": {
+            "items": len(stock["items"]),
+            "value": stock["totals"]["value"],
+            "liters": stock["totals"]["liters"],
+            "kg": stock["totals"]["kg"],
+            "pieces": stock["totals"]["pieces"],
+        },
+        "last_recount": last_out,
+        "draft": draft_out,
+        "week_deliveries": {
+            "count": int(week["n"] or 0),
+            "total": round(float(week["total"] or 0), 2),
+        },
+        "recent_deliveries": [{
+            "id": row["id"],
+            "supplier": row["supplier"],
+            "doc_no": row["doc_no"],
+            "doc_date": row["doc_date"].isoformat() if row["doc_date"] else "",
+            "total_gross": float(row["total_gross"] or 0),
+            "currency": row["currency"] or settings.get("currency") or "BYN",
+        } for row in recent],
+        "attention": attention,
+    }
+
+
+@router.get("/admin/order")
+def stock_order(cover_days: int = Query(7, ge=1, le=60),
+                _=Depends(verify_bar_admin)):
+    """Заявка поставщику: расход между двумя переучётами + текущий остаток."""
+    with get_db() as conn:
+        recounts = conn.execute(
+            "SELECT * FROM bc_recounts WHERE status='completed' "
+            "ORDER BY completed_at DESC LIMIT 2").fetchall()
+        if len(recounts) < 2:
+            return {
+                "available": False,
+                "reason": "Нужно два проведённых переучёта, чтобы увидеть расход",
+                "groups": [], "total": 0.0, "items_count": 0,
+            }
+        latest, previous = recounts[0], recounts[1]
+        days = max(1, (latest["counted_at"].date()
+                       - previous["counted_at"].date()).days)
+        prev_map = {row["product_id"]: float(row["actual_base"]) for row in conn.execute(
+            "SELECT product_id, actual_base FROM bc_recount_items "
+            "WHERE recount_id=%s AND actual_base IS NOT NULL", (previous["id"],)).fetchall()}
+        last_map = {row["product_id"]: float(row["actual_base"]) for row in conn.execute(
+            "SELECT product_id, actual_base FROM bc_recount_items "
+            "WHERE recount_id=%s AND actual_base IS NOT NULL", (latest["id"],)).fetchall()}
+        stock_map = {row["product_id"]: float(row["stock_base"] or 0) for row in conn.execute(
+            "SELECT product_id, COALESCE(SUM(qty_base), 0) AS stock_base "
+            "FROM bc_stock_moves GROUP BY product_id").fetchall()}
+        arrivals = {row["product_id"]: float(row["qty_base"] or 0) for row in conn.execute(
+            "SELECT product_id, SUM(qty_base) AS qty_base FROM bc_stock_moves "
+            "WHERE kind='delivery' AND created_at > %s AND created_at <= %s "
+            "GROUP BY product_id",
+            (previous["counted_at"], latest["counted_at"])).fetchall()}
+        products = conn.execute(
+            "SELECT * FROM bc_products ORDER BY purchase_group, category, name").fetchall()
+    groups = {}
+    total = 0.0
+    items_count = 0
+    for product in products:
+        pid = product["id"]
+        if pid not in prev_map or pid not in last_map:
+            continue
+        usage = prev_map[pid] + arrivals.get(pid, 0.0) - last_map[pid]
+        if usage <= 0:
+            continue
+        target = usage / days * cover_days
+        current = stock_map.get(pid, 0.0)
+        need = target - current
+        if need <= 1e-9:
+            continue
+        unit = product["unit"]
+        volume = product["volume"]
+        pack_base = 1.0 if unit == "шт" else float(volume or 0) * 1000
+        if pack_base <= 0:
+            continue
+        packs = math.ceil(need / pack_base - 1e-9)
+        price = float(product["price"]) if product["price"] is not None else None
+        group = (product["purchase_group"] or product["category"] or "Без группы").strip()
+        groups.setdefault(group, []).append({
+            "product_id": pid,
+            "name": product["name"],
+            "volume": float(volume) if volume is not None else None,
+            "unit": unit,
+            "packs": packs,
+            "supplier": product["supplier"],
+            "price": price,
+            "sum": round(packs * price, 2) if price is not None else 0.0,
+            "stock_display": round(current / 1000, 3) if unit != "шт" else current,
+            "usage_display": round(usage / (1000 if unit != "шт" else 1), 3),
+            "need_display": round(need / (1000 if unit != "шт" else 1), 3),
+        })
+        total += packs * price if price is not None else 0.0
+        items_count += 1
+    out = []
+    for group, rows in sorted(groups.items()):
+        rows.sort(key=lambda row: row["name"].lower())
+        out.append({
+            "group": group,
+            "items": rows,
+            "sum": round(sum(row["sum"] for row in rows), 2),
+        })
+    return {
+        "available": True,
+        "reason": "",
+        "period_days": days,
+        "cover_days": cover_days,
+        "data_from": previous["counted_at"].isoformat(),
+        "data_to": latest["counted_at"].isoformat(),
+        "groups": out,
+        "total": round(total, 2),
+        "items_count": items_count,
     }
 
 

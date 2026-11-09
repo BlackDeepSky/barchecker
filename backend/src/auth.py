@@ -149,3 +149,11 @@ async def verify_bar_user(request: Request):
     if user:
         return {"id": user["id"], "role": user["role"]}
     raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+async def verify_bar_admin(request: Request):
+    """Только владелец: настройки, заявка и финансовые итоги."""
+    user = user_from_request(request)
+    if user and user["role"] == "admin":
+        return {"id": user["id"], "role": "admin"}
+    raise HTTPException(status_code=403, detail="Только для владельца")

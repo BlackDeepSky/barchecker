@@ -9,11 +9,13 @@ import {
 } from './api'
 import BarCheckerShell from './BarCheckerShell'
 import Deliveries from './Deliveries'
+import Home from './Home'
 import Stock from './Stock'
+import { getRole } from '../auth'
 import { plural, splitColumns, volumeText } from './columns'
 import './barchecker.css'
 
-type Tab = 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
+type Tab = 'home' | 'menu' | 'products' | 'deliveries' | 'stock' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
 type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
@@ -36,6 +38,7 @@ const emptyItem = (categoryId: number): ItemForm => ({
 })
 const emptyProduct = (): ProductForm => ({
   name: '', category: '', volume: 1, unit: 'л', price: null, supplier: '',
+  purchase_group: '',
 })
 
 const money2 = (v: number) => v.toLocaleString('ru-RU', {
@@ -54,7 +57,8 @@ function recipeCost(rows: RecipeDraft[], products: BcProduct[]): number {
 }
 
 export default function BarCheckerAdmin() {
-  const [tab, setTab] = useState<Tab>('menu')
+  const [tab, setTab] = useState<Tab>('home')
+  const admin = getRole() === 'admin'
   const [data, setData] = useState<BcAdminMenu | null>(null)
   const [settings, setSettings] = useState<BcSettings | null>(null)
   const [error, setError] = useState('')
@@ -154,6 +158,10 @@ export default function BarCheckerAdmin() {
         </div>
       )}
       {toast && <div className="bar-toast">{toast}</div>}
+
+      {tab === 'home' && (
+        <Home onGo={(next) => setTab(next)} />
+      )}
 
       {tab === 'menu' && data && (
         <main>
@@ -298,6 +306,7 @@ export default function BarCheckerAdmin() {
                     <span className="bar-menu-line-sub">
                       <span>{p.category || 'без категории'}</span>
                       {p.volume != null && <span>{volumeText(p.volume, p.unit)}</span>}
+                      {p.purchase_group && <span>{p.purchase_group}</span>}
                       {p.supplier && <span>{p.supplier}</span>}
                     </span>
                   </button>
@@ -314,10 +323,10 @@ export default function BarCheckerAdmin() {
       )}
 
       {tab === 'stock' && (
-        <Stock currency={settings?.currency || 'BYN'} />
+        <Stock currency={settings?.currency || 'BYN'} admin={admin} />
       )}
 
-      {tab === 'settings' && settings && (
+      {tab === 'settings' && settings && admin && (
         <main>
           <div className="bar-menu-sheet">
             <div className="bar-menu-col">
@@ -621,6 +630,13 @@ export default function BarCheckerAdmin() {
             <label className="bar-field"><span>Поставщик</span>
               <input className="form-input" value={productForm.supplier || ''}
                      onChange={(e) => setProductForm({ ...productForm, supplier: e.target.value })} />
+            </label>
+            <label className="bar-field"><span>Группа закупки</span>
+              <input className="form-input" value={productForm.purchase_group || ''}
+                     placeholder="например, виски"
+                     onChange={(e) => setProductForm({
+                       ...productForm, purchase_group: e.target.value,
+                     })} />
             </label>
             <label className="bar-field"><span>Объём упаковки</span>
               <input className="form-input" inputMode="decimal" value={productForm.volume ?? ''}

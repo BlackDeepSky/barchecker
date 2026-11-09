@@ -184,9 +184,13 @@ def _ensure_barchecker_tables(conn):
                 CHECK (unit IN ('л', 'кг', 'шт')),
             price NUMERIC(12,2),
             supplier TEXT NOT NULL DEFAULT '',
+            purchase_group TEXT NOT NULL DEFAULT '',
             created_at TIMESTAMP DEFAULT NOW()
         )
     """)
+    conn.execute(
+        "ALTER TABLE bc_products ADD COLUMN IF NOT EXISTS "
+        "purchase_group TEXT NOT NULL DEFAULT ''")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS bc_recipe_lines (
             id SERIAL PRIMARY KEY,
