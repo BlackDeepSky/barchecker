@@ -354,7 +354,8 @@ def _recount_list_row(row) -> dict:
     data = dict(row)
     for key in ("revenue", "purchases", "shortage_value", "surplus_value"):
         data[key] = float(data[key]) if data.get(key) is not None else 0.0
-    data["shortage_value"] = abs(data["shortage_value"])
+    data["shortage_value"] = abs(round(data["shortage_value"], 2))
+    data["surplus_value"] = round(data["surplus_value"], 2)
     data["counted_at"] = data["counted_at"].isoformat() if data["counted_at"] else ""
     data["completed_at"] = (data["completed_at"].isoformat()
                             if data["completed_at"] else "")

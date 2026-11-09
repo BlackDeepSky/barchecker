@@ -239,6 +239,7 @@
 }
 
 /* Склад и переучёт */
+.bar-segment { gap: 6px; }
 button.bar-segment {
   border: 0;
   background: transparent;
@@ -290,6 +291,13 @@ button.bar-segment.active { background: var(--surface); }
 .bc-variance-pos { color: var(--teal); }
 
 .bc-recount-page { padding-bottom: 4px; }
+/* На телефоне bar-item схлопывается в одну колонку; для замера оставляем
+   название и поле в одной строке — иначе список становится вдвое длиннее. */
+.bc-recount-page .bar-item {
+  grid-template-columns: minmax(0, 1fr) 104px;
+}
+.bc-recount-page .bar-inputs { justify-content: flex-end; }
+.bc-recount-page .bar-inputs .form-input { width: 100%; }
 
 .bc-recount-bar {
   position: sticky;

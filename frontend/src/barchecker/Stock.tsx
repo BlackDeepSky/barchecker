@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal'
 import { bcApi, type BcRecount, type BcRecountItem, type BcStock } from './api'
-import { plural } from './columns'
+import { plural, volumeText } from './columns'
 import './barchecker.css'
 
 type Mode = 'stock' | 'recount' | 'history'
@@ -392,7 +392,10 @@ export default function Stock({ currency }: { currency: string }) {
                           <span>{item.category || 'Без категории'}</span>
                           {item.stock_base > 0 && <span>{money(item.stock_value, currency)}</span>}
                           {item.price != null && (
-                            <span>{money(item.price, currency)} / {item.unit}</span>
+                            <span>
+                              {money(item.price, currency)} /{' '}
+                              {item.volume != null ? volumeText(item.volume, item.unit) : item.unit}
+                            </span>
                           )}
                           {item.stock_base <= 0 && (
                             <span className="bar-menu-meta-warn">нет в наличии</span>
