@@ -773,7 +773,21 @@ def create_product(data: ProductIn, _=Depends(verify_bar_user)):
 def update_product(product_id: int, data: ProductIn, _=Depends(verify_bar_user)):
     fields = _product_fields(data)
     with get_db() as conn:
-        _product(conn, product_id)
+        old = _product(conn, product_id)
+        # Объём и единица — часть формулы остатка. После первого прихода или
+        # переучёта их смена превратила бы 1400 мл в 1400 штук.
+        if (fields[3] != old["unit"]
+                or float(fields[2] or 0) != float(old["volume"] or 0)):
+            moves = conn.execute(
+                "SELECT COUNT(*) AS n FROM bc_stock_moves WHERE product_id=%s",
+                (product_id,)).fetchone()["n"]
+            lines = conn.execute(
+                "SELECT COUNT(*) AS n FROM bc_delivery_lines WHERE product_id=%s",
+                (product_id,)).fetchone()["n"]
+            if moves or lines:
+                raise HTTPException(
+                    409,
+                    detail="Объём и единицу нельзя менять: у продукта уже есть приходы или переучёты")
         row = conn.execute(
             "UPDATE bc_products SET name=%s, category=%s, volume=%s, unit=%s, "
             "price=%s, supplier=%s WHERE id=%s RETURNING *",
@@ -935,9 +949,19 @@ def create_delivery(data: DeliveryIn, _=Depends(verify_bar_user)):
 def delete_delivery(delivery_id: int, _=Depends(verify_bar_user)):
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id FROM bc_deliveries WHERE id=%s", (delivery_id,)).fetchone()
+            "SELECT id, created_at FROM bc_deliveries WHERE id=%s",
+            (delivery_id,)).fetchone()
         if row is None:
             raise HTTPException(404, detail="Приход не найден")
+        locked = conn.execute(
+            "SELECT id, status FROM bc_recounts WHERE created_at > %s "
+            "ORDER BY created_at LIMIT 1", (row["created_at"],)).fetchone()
+        if locked is not None:
+            if locked["status"] == "draft":
+                raise HTTPException(
+                    409, detail="Приход попал в черновик переучёта — сначала удалите черновик")
+            raise HTTPException(
+                409, detail="Приход уже попал в проведённый переучёт — удалить нельзя")
         product_ids = [item["product_id"] for item in conn.execute(
             "SELECT DISTINCT product_id FROM bc_delivery_lines WHERE delivery_id=%s",
             (delivery_id,)).fetchall()]

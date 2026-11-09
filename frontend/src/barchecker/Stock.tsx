@@ -490,7 +490,7 @@ export default function Stock({ currency }: { currency: string }) {
             </label>
             <label className="bar-field"><span>Заметка</span>
               <input className="form-input" value={note}
-                     placeholder="например, «инвентаризация»"
+                     placeholder="необязательно"
                      onChange={(e) => setNote(e.target.value)} />
             </label>
           </div>
