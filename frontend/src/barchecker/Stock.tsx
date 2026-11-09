@@ -307,7 +307,8 @@ export default function Stock({ currency }: { currency: string }) {
                 )}
             </div>
             {mode === 'stock' && (
-              <button type="button" className="btn btn-primary" disabled={busy}
+              <button type="button" className="btn btn-primary"
+                      disabled={busy || !stock?.items.length}
                       onClick={() => void startRecount()}>
                 <ClipboardList size={16} /> Переучёт
               </button>
@@ -345,7 +346,7 @@ export default function Stock({ currency }: { currency: string }) {
                 <div className="bar-kpi">
                   <span>Стоимость</span>
                   <b>{money(stock?.totals.value, currency)}</b>
-                  <small>по закупочным ценам</small>
+                  <small>по закупке</small>
                 </div>
                 <div className="bar-kpi">
                   <span>Остаток</span>
