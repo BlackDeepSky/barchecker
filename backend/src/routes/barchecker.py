@@ -6,6 +6,7 @@
 
 import io
 import math
+import re
 import os
 import uuid
 from datetime import date, timedelta
@@ -159,6 +160,30 @@ class ExpenseIn(BaseModel):
 
 def _clean(value, limit=200) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+_OUTPUT_UNITS = {
+    "мл": ("мл", 1.0), "ml": ("мл", 1.0), "л": ("мл", 1000.0), "l": ("мл", 1000.0),
+    "г": ("г", 1.0), "гр": ("г", 1.0), "кг": ("г", 1000.0), "шт": ("шт", 1.0),
+}
+
+
+def _item_output(value: str) -> str:
+    """Выход позиции: число + единица, по умолчанию мл. Для коктейля — 100 мл."""
+    text = _clean(value, 60)
+    if not text:
+        raise HTTPException(400, detail="Укажите выход позиции, например 100 мл")
+    match = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(мл|ml|л|l|г|гр|кг|шт)?", text, re.I)
+    if not match:
+        raise HTTPException(400, detail="Выход: число и единица — мл, г или шт")
+    amount = float(match.group(1).replace(",", "."))
+    if not math.isfinite(amount) or amount <= 0:
+        raise HTTPException(400, detail="Выход должен быть больше нуля")
+    unit = (match.group(2) or "мл").lower()
+    label, factor = _OUTPUT_UNITS[unit]
+    amount = round(amount * factor, 3)
+    shown = f"{amount:g}"
+    return f"{shown} {label}"
 
 
 def _settings(conn) -> dict:
@@ -907,7 +932,7 @@ def create_item(data: ItemIn, _=Depends(verify_bar_user)):
             "visible_public) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (data.category_id, name, _clean(data.name_en, 120),
              _clean(data.description_ru, 500), _clean(data.description_en, 500),
-             _clean(data.output, 60), data.price, data.bottle_price, sort,
+             _item_output(data.output), data.price, data.bottle_price, sort,
              data.visible_internal, data.visible_public)).fetchone()
         conn.commit()
     return dict(row)
@@ -928,7 +953,7 @@ def update_item(item_id: int, data: ItemIn, _=Depends(verify_bar_user)):
             "WHERE id=%s RETURNING *",
             (data.category_id, name, _clean(data.name_en, 120),
              _clean(data.description_ru, 500), _clean(data.description_en, 500),
-             _clean(data.output, 60), data.price, data.bottle_price,
+             _item_output(data.output), data.price, data.bottle_price,
              data.visible_internal, data.visible_public, item_id)).fetchone()
         conn.commit()
     return dict(row)

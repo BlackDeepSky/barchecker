@@ -492,3 +492,10 @@ button.bar-segment.active { background: var(--surface); }
 .bc-shop-product,
 .bc-shop-category { grid-column: 1 / -1; }
 .bc-shop-unit { color: var(--ink-3); font-size: 10.5px; text-align: center; }
+
+/* Выход позиции: число + единица */
+.bc-output-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px;
+  gap: 6px;
+}

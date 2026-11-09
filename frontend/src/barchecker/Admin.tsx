@@ -22,7 +22,12 @@ import './barchecker.css'
 type Tab = 'home' | 'recount' | 'menu' | 'products' | 'stock' | 'semis' | 'shop' | 'finance' | 'prices' | 'settings'
 type CatForm = Partial<BcCategory> & { id?: number }
 type RecipeDraft = { product_id: number; qty: number }
-type ItemForm = Omit<Partial<BcItem>, 'recipe'> & { id?: number; recipe?: RecipeDraft[] }
+type ItemForm = Omit<Partial<BcItem>, 'recipe'> & {
+  id?: number
+  recipe?: RecipeDraft[]
+  output_num?: string
+  output_unit?: 'мл' | 'г' | 'шт'
+}
 type ProductForm = Partial<BcProduct> & { id?: number }
 
 const COLORS = [
@@ -37,8 +42,25 @@ const emptyCategory = (): CatForm => ({
 })
 const emptyItem = (categoryId: number): ItemForm => ({
   category_id: categoryId, name_ru: '', name_en: '', description_ru: '',
-  description_en: '', output: '', price: null, bottle_price: null,
+  description_en: '', output: '', output_num: '', output_unit: 'мл',
+  price: null, bottle_price: null,
   visible_internal: true, visible_public: true, recipe: [],
+})
+
+const parseOutput = (text: string | undefined) => {
+  const match = String(text || '').match(/([\d.,]+)\s*(мл|ml|г|гр|кг|шт)?/i)
+  if (!match) return { output_num: '', output_unit: 'мл' as const }
+  const unitRaw = (match[2] || 'мл').toLowerCase()
+  const unit = unitRaw === 'ml' ? 'мл' : unitRaw === 'гр' ? 'г' : unitRaw === 'кг' ? 'г' : unitRaw
+  return {
+    output_num: match[1].replace(',', '.'),
+    output_unit: (['мл', 'г', 'шт'].includes(unit) ? unit : 'мл') as 'мл' | 'г' | 'шт',
+  }
+}
+
+const itemToForm = (item: BcItem): ItemForm => ({
+  ...item,
+  ...parseOutput(item.output),
 })
 const emptyProduct = (): ProductForm => ({
   name: '', category: '', volume: 1, unit: 'л', price: null, supplier: '',
@@ -122,7 +144,10 @@ export default function BarCheckerAdmin() {
     if (!itemForm) return
     setBusy(true)
     try {
-      const { recipe: _recipe, ...itemPayload } = itemForm
+      const { recipe: _recipe, output_num, output_unit, ...itemPayload } = itemForm
+      itemPayload.output = output_num
+        ? `${output_num} ${output_unit || 'мл'}`
+        : ''
       const saved = itemForm.id
         ? await bcApi.updateItem(itemForm.id, itemPayload)
         : await bcApi.createItem(itemPayload)
@@ -254,7 +279,7 @@ export default function BarCheckerAdmin() {
                         <button type="button" className="bar-menu-line"
                                 key={it.id} style={{ width: '100%', textAlign: 'left' }}
                                 onClick={() => setItemForm({
-                                  ...it,
+                                  ...itemToForm(it),
                                   recipe: (it.recipe || []).map((r) => ({
                                     product_id: r.product_id, qty: r.qty,
                                   })),
@@ -518,7 +543,9 @@ export default function BarCheckerAdmin() {
                    </button>
                  )}
                  <button className="btn btn-secondary" onClick={() => setItemForm(null)}>Отмена</button>
-                 <button className="btn btn-primary" disabled={busy}
+                 <button className="btn btn-primary"
+                         disabled={busy || !itemForm.name_ru?.trim()
+                           || !(Number(itemForm.output_num) > 0)}
                          onClick={() => void saveItem()}>
                    <Check size={16} /> {busy ? 'Сохраняю…' : 'Сохранить'}
                  </button>
@@ -533,8 +560,26 @@ export default function BarCheckerAdmin() {
                      onChange={(e) => setItemForm({ ...itemForm, name_en: e.target.value })} />
             </label>
             <label className="bar-field"><span>Выход</span>
-              <input className="form-input" value={itemForm.output || ''}
-                     onChange={(e) => setItemForm({ ...itemForm, output: e.target.value })} />
+              <span className="bc-output-row">
+                <input className="form-input" inputMode="decimal"
+                       placeholder="100"
+                       value={itemForm.output_num || ''}
+                       onChange={(e) => setItemForm({
+                         ...itemForm,
+                         output_num: e.target.value.replace(',', '.'),
+                         output: `${e.target.value} ${itemForm.output_unit || 'мл'}`,
+                       })} />
+                <select className="form-input" value={itemForm.output_unit || 'мл'}
+                        aria-label="Единица выхода"
+                        onChange={(e) => setItemForm({
+                          ...itemForm,
+                          output_unit: e.target.value as 'мл' | 'г' | 'шт',
+                        })}>
+                  <option value="мл">мл</option>
+                  <option value="г">г</option>
+                  <option value="шт">шт</option>
+                </select>
+              </span>
             </label>
             <label className="bar-field"><span>Цена</span>
               <input className="form-input" inputMode="decimal" value={itemForm.price ?? ''}
@@ -615,10 +660,15 @@ export default function BarCheckerAdmin() {
             })}
             {(() => {
               const cost = recipeCost(itemForm.recipe || [], allProducts)
-              if (!cost) return null
+              const recipeTotal = (itemForm.recipe || []).reduce(
+                (sum, row) => sum + (Number(row.qty) || 0), 0)
+              if (!cost && !recipeTotal) return null
               return (
                 <div className="bar-form-calc">
-                  <span>Себестоимость <b>{money2(cost)}</b></span>
+                  {cost > 0 && <span>Себестоимость <b>{money2(cost)}</b></span>}
+                  {recipeTotal > 0 && (
+                    <span>Состав <b>{recipeTotal.toLocaleString('ru-RU')}</b> мл/г/шт</span>
+                  )}
                   {itemForm.price != null && itemForm.price > 0 && (
                     <span>Маржа <b>{money2(itemForm.price - cost)}</b></span>
                   )}

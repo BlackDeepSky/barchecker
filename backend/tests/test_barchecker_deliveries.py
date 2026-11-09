@@ -16,7 +16,8 @@ sys.path.insert(0, HERE)
 from fastapi import HTTPException  # noqa: E402
 
 from src.routes.barchecker import (  # noqa: E402
-    _base_qty, _gross_price, _parse_doc_date, _stock_row, _variance_value,
+    _base_qty, _gross_price, _item_output, _parse_doc_date, _stock_row,
+    _variance_value,
 )
 
 
@@ -41,6 +42,16 @@ class DeliveryMathTest(unittest.TestCase):
 
     def test_doc_date_parsed(self):
         self.assertEqual(_parse_doc_date("2026-11-08"), date(2026, 11, 8))
+
+    def test_item_output_ml(self):
+        self.assertEqual(_item_output("100"), "100 мл")
+        self.assertEqual(_item_output("100 мл"), "100 мл")
+        self.assertEqual(_item_output("0,75 л"), "750 мл")
+        self.assertEqual(_item_output("60 г"), "60 г")
+        with self.assertRaises(HTTPException):
+            _item_output("")
+        with self.assertRaises(HTTPException):
+            _item_output("бокал")
 
     def test_bad_doc_date_rejected(self):
         with self.assertRaises(HTTPException) as ctx:
