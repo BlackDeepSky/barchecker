@@ -124,7 +124,9 @@ export default function Shop({
           product_id: line.product_id || 0,
           name: line.name,
           qty: String(line.qty || 1),
-          unit: line.unit || 'шт',
+          unit: line.is_stock
+            ? (line.unit === 'шт' ? 'шт' : 'уп.')
+            : (line.unit || 'шт'),
           price: String(line.price ?? ''),
           category: line.category || 'Прочее',
         })),
@@ -152,7 +154,7 @@ export default function Shop({
     const product = products.find((p) => p.id === productId)
     patchLine(index, {
       product_id: productId,
-      unit: product?.unit || 'шт',
+      unit: product ? (product.unit === 'шт' ? 'шт' : 'уп.') : 'шт',
       price: product?.price != null ? String(product.price) : '',
     })
   }

@@ -1772,7 +1772,10 @@ def create_shop_purchase(data: ShopIn, _=Depends(verify_bar_user)):
             name = (product["name"] if product else _clean(item.name, 160))
             if not name:
                 raise HTTPException(400, detail=f"Строка {index}: укажите название")
-            unit = product["unit"] if product else (_clean(item.unit, 10) or "шт")
+            if product is not None and is_stock:
+                unit = "шт" if product["unit"] == "шт" else "уп."
+            else:
+                unit = product["unit"] if product else (_clean(item.unit, 10) or "шт")
             prepared.append({
                 "product": product,
                 "name": name,
