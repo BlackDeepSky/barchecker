@@ -182,7 +182,7 @@ API: `GET /api/bc/admin/stock`, `GET/POST /api/bc/admin/recounts`,
 API: `GET/POST /api/bc/admin/shop`, `DELETE /api/bc/admin/shop/{id}`.
 Таблицы: `bc_shop_purchases`, `bc_shop_items`, `bc_stock_moves.shop_id`.
 
-Скан чека пока не подключён — покупка вносится вручную.
+Покупка вносится вручную или сканом чека: «Магазин» → «Скан чека».
 
 ## Распознавание сканов
 
