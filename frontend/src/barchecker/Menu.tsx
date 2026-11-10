@@ -128,13 +128,21 @@ function lineCost(product: BcProduct | undefined, qty: number): number {
 }
 
 const parseOutput = (text: string | undefined) => {
-  const match = String(text || '').match(/([\d.,]+)\s*(мл|ml|г|гр|кг|шт)?/i)
+  // В карте выход бывает «125 мл / 0,75 л»: берём первую часть (порцию),
+  // бутылочная цена живёт в отдельном поле. «0,75 л» переводим в 750 мл —
+  // backend всё равно хранит выход в мл/г.
+  const match = String(text || '').match(/([\d.,]+)\s*(мл|ml|л|l|г|гр|кг|шт)?/i)
   if (!match) return { output_num: '', output_unit: 'мл' as const }
   const unitRaw = (match[2] || 'мл').toLowerCase()
-  const unit = unitRaw === 'ml' ? 'мл' : unitRaw === 'гр' ? 'г' : unitRaw === 'кг' ? 'г' : unitRaw
+  let amount = Number(match[1].replace(',', '.'))
+  let unit: 'мл' | 'г' | 'шт' = 'мл'
+  if (unitRaw === 'г' || unitRaw === 'гр') unit = 'г'
+  else if (unitRaw === 'кг') { unit = 'г'; amount *= 1000 }
+  else if (unitRaw === 'шт') unit = 'шт'
+  else if (unitRaw === 'л' || unitRaw === 'l') { unit = 'мл'; amount *= 1000 }
   return {
-    output_num: match[1].replace(',', '.'),
-    output_unit: (['мл', 'г', 'шт'].includes(unit) ? unit : 'мл') as 'мл' | 'г' | 'шт',
+    output_num: Number.isFinite(amount) ? String(Number(amount.toFixed(3))) : '',
+    output_unit: unit,
   }
 }
 
