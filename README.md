@@ -24,6 +24,22 @@ White-label продукт для бара: меню как в бумажной 
 - проверка на настоящих документах: скан разбирается в предпросмотре,
   суммы сверяются с «Итого» в ТТН, и только потом приход применяется.
 
+## Как выглядит
+
+Данные на скриншотах — вымышленный бар «Курс» на тестовом стенде, не клиентские.
+
+| Главная | Приходы по ТТН |
+|---|---|
+| ![Главная](docs/screenshots/home.png) | ![Приходы](docs/screenshots/supplies.png) |
+
+| Меню с себестоимостью | Переучёт |
+|---|---|
+| ![Меню](docs/screenshots/menu-cost.png) | ![Переучёт](docs/screenshots/recount-history.png) |
+
+| Публичное меню для гостей | Мобильный вид |
+|---|---|
+| ![Публичное меню](docs/screenshots/public-menu.png) | ![Мобильный вид](docs/screenshots/mobile-home.png) |
+
 ## Стек
 
 - backend: FastAPI + PostgreSQL (psycopg2), отдельная БД `barchecker`;
@@ -50,6 +66,7 @@ deploy/
   barchecker.sh      git pull + сборка + рестарт
   barchecker.service
   barchecker_set_password.py
+  render.sh          демо-стенд на Render (+ demo_data.py)
 docs/barchecker.md   эксплуатация
 ```
 
@@ -72,3 +89,23 @@ bash /var/www/barchecker-app/deploy/barchecker.sh
 ```
 
 Подробности — в `docs/barchecker.md`.
+
+## Демо-стенд на Render (бесплатно, без своего сервера)
+
+Для показа продукта хватает бесплатного тарифа Render — приложение спит
+15 минут простоя и поднимается за минуту, поэтому ни сервера, ни туннеля не нужно.
+
+1. Бесплатная БД: Neon или Supabase. **Render Postgres не подходит** — на
+   бесплатном тарифе база удаляется через 30 дней.
+2. Render → New → Blueprint → выбрать этот репозиторий: `render.yaml` поднимет
+   сервис `barchecker-demo` (free, Frankfurt).
+3. Вписать `DATABASE_URL` из Neon. Остальное `render.yaml` задаёт сам:
+   вход `owner` / `demo`, `DEMO_SEED=1`.
+4. При первом старте `deploy/render.sh` наполняет пустую базу тестовыми данными
+   (`deploy/demo_data.py`), повторные старты ничего не дублируют.
+
+Локальная проверка того же пути:
+
+```bash
+DATABASE_URL=postgresql://... PWA_PASSWORD=demo DEMO_SEED=1 bash deploy/render.sh
+```

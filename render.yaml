@@ -1,0 +1,38 @@
+# Демо-стенд BarChecker на Render (бесплатный веб-сервис) + внешняя БД.
+#
+# Почему не Render Postgres: бесплатная база на Render живёт 30 дней и потом
+# недоступна. Поэтому база внешняя (Neon/Supabase, бесплатный тариф без срока),
+# а Render держит только приложение — оно засыпает через 15 минут простоя.
+#
+# Что сделать: импортировать репозиторий как Blueprint, подставить DATABASE_URL.
+services:
+  - type: web
+    name: barchecker-demo
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: "pip install -r backend/requirements.txt && cd frontend && npm ci && npm run build"
+    startCommand: "bash deploy/render.sh"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: NODE_VERSION
+        value: "20"
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_LOGIN
+        value: owner
+      - key: PWA_PASSWORD
+        value: demo
+      - key: BC_VENUE_NAME
+        value: "Демо-бар"
+      - key: BC_VENUE_SHORT
+        value: "Демо"
+      - key: FRONTEND_DIST
+        value: frontend/dist
+      - key: BC_DATA_DIR
+        value: /tmp/barchecker-data
+      - key: DEMO_SEED
+        value: "1"

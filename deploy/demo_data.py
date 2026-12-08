@@ -6,6 +6,9 @@
         /var/www/barchecker-app/deploy/demo_data.py seed
     ... clear
 
+На Render тот же скрипт вызывается из deploy/render.sh, а параметры берутся
+из окружения: BC_BASE_URL, ADMIN_LOGIN, PWA_PASSWORD, DATABASE_URL.
+
 Seeder отказывается работать, если в базе уже есть реальные данные:
 рискнуть можно только на пустом клиентском экземпляре.
 """
@@ -20,18 +23,26 @@ from datetime import date, timedelta
 
 import psycopg2
 
-ENV = "/var/www/barchecker/app.env"
-BASE = "http://127.0.0.1:8100"
+ENV = os.getenv("BC_ENV_FILE", "/var/www/barchecker/app.env")
+# На сервере — 8100, на Render — PORT из окружения.
+BASE = os.getenv("BC_BASE_URL") or f"http://127.0.0.1:{os.getenv('PORT', '8100')}"
 TAG = "ТЕСТ"
 
 
 def read_env() -> dict:
-    out = {}
-    for line in open(ENV, encoding="utf-8"):
+    """Настройки: окружение в приоритете, файл app.env — для сервера."""
+    out = {key: value for key, value in os.environ.items() if value}
+    try:
+        lines = open(ENV, encoding="utf-8").read().splitlines()
+    except OSError:
+        # На Render файла нет, на сервере он может быть недоступен сервисному
+        # пользователю — в этом случае живём на окружении.
+        lines = []
+    for line in lines:
         line = line.strip()
         if line and "=" in line and not line.startswith("#"):
             key, value = line.split("=", 1)
-            out[key] = value
+            out.setdefault(key, value)
     return out
 
 
